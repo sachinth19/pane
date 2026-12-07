@@ -508,6 +508,180 @@ fn cancel_transfer(state: State<'_, TransferState>) {
     state.cancel.store(true, Ordering::Relaxed);
 }
 
+// ---------- Drives ("This PC") ----------
+
+#[derive(Serialize, Clone)]
+pub struct Volume {
+    name: String,
+    path: String,
+    total: u64,
+    free: u64,
+    kind: String, // "internal" | "external" | "network"
+    ejectable: bool,
+    is_boot: bool,
+}
+
+/// (total bytes, available bytes, filesystem type, mount point)
+#[cfg(target_os = "macos")]
+fn fs_info(path: &Path) -> Option<(u64, u64, String, String)> {
+    use std::ffi::{CStr, CString};
+    use std::os::unix::ffi::OsStrExt;
+    let c = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    let bs = st.f_bsize as u64;
+    let fstype = unsafe { CStr::from_ptr(st.f_fstypename.as_ptr()) }.to_string_lossy().to_string();
+    let mnt = unsafe { CStr::from_ptr(st.f_mntonname.as_ptr()) }.to_string_lossy().to_string();
+    Some((st.f_blocks as u64 * bs, st.f_bavail as u64 * bs, fstype, mnt))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn fs_info(path: &Path) -> Option<(u64, u64, String, String)> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let c = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    let fr = st.f_frsize as u64;
+    Some((st.f_blocks as u64 * fr, st.f_bavail as u64 * fr, String::new(), path.to_string_lossy().to_string()))
+}
+
+#[cfg(not(unix))]
+fn fs_info(path: &Path) -> Option<(u64, u64, String, String)> {
+    Some((0, 0, String::new(), path.to_string_lossy().to_string()))
+}
+
+/// Whether macOS says a volume is on an internal disk (asked once per mount, then remembered).
+#[cfg(target_os = "macos")]
+fn is_internal(path: &Path) -> bool {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<String, bool>>> = OnceLock::new();
+    let key = path.to_string_lossy().to_string();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(v) = cache.lock().unwrap().get(&key) {
+        return *v;
+    }
+    let internal = std::process::Command::new("/usr/sbin/diskutil")
+        .args(["info", "-plist"])
+        .arg(path)
+        .output()
+        .ok()
+        .map(|o| {
+            let text = String::from_utf8_lossy(&o.stdout).to_string();
+            text.find("<key>Internal</key>")
+                .map(|i| text[i..].trim_start_matches("<key>Internal</key>").trim_start().starts_with("<true/>"))
+                .unwrap_or(false)
+        })
+        .unwrap_or(false);
+    cache.lock().unwrap().insert(key, internal);
+    internal
+}
+
+#[allow(dead_code)]
+const NETWORK_FS: &[&str] = &["smbfs", "afpfs", "nfs", "webdav", "ftp", "cifs", "sshfs", "osxfuse", "macfuse"];
+
+#[tauri::command]
+async fn volumes() -> Vec<Volume> {
+    let mut out = Vec::new();
+    #[cfg(target_os = "macos")]
+    {
+        let mut boot_name = "Macintosh HD".to_string();
+        let mut others = Vec::new();
+        if let Ok(rd) = fs::read_dir("/Volumes") {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') || name.starts_with("com.apple") {
+                    continue;
+                }
+                let p = e.path();
+                if fs::read_link(&p).map(|t| t == Path::new("/")).unwrap_or(false) {
+                    boot_name = name; // the "Macintosh HD" link to the startup disk
+                    continue;
+                }
+                others.push((name, p));
+            }
+        }
+        let (total, free, _, _) = fs_info(Path::new("/")).unwrap_or_default();
+        out.push(Volume { name: boot_name, path: "/".into(), total, free, kind: "internal".into(), ejectable: false, is_boot: true });
+        others.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        for (name, p) in others {
+            let Some((total, free, fstype, mnt)) = fs_info(&p) else { continue };
+            if Path::new(&mnt) != p.as_path() {
+                continue; // a leftover empty folder, not a mounted drive
+            }
+            let kind = if NETWORK_FS.contains(&fstype.as_str()) {
+                "network"
+            } else if is_internal(&p) {
+                "internal"
+            } else {
+                "external"
+            };
+            out.push(Volume { name, path: p.to_string_lossy().to_string(), total, free, kind: kind.into(), ejectable: true, is_boot: false });
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let (total, free, _, _) = fs_info(Path::new("/")).unwrap_or_default();
+        out.push(Volume { name: "File System".into(), path: "/".into(), total, free, kind: "internal".into(), ejectable: false, is_boot: true });
+        let user = std::env::var("USER").unwrap_or_default();
+        for base in [format!("/media/{user}"), "/mnt".to_string()] {
+            if let Ok(rd) = fs::read_dir(&base) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    if let Some((total, free, _, _)) = fs_info(&p) {
+                        out.push(Volume { name: e.file_name().to_string_lossy().to_string(), path: p.to_string_lossy().to_string(), total, free, kind: "external".into(), ejectable: true, is_boot: false });
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        for letter in b'A'..=b'Z' {
+            let root = format!("{}:\\", letter as char);
+            if Path::new(&root).exists() {
+                out.push(Volume { name: format!("Local Disk ({}:)", letter as char), path: root, total: 0, free: 0, kind: "internal".into(), ejectable: false, is_boot: letter == b'C' });
+            }
+        }
+    }
+    out
+}
+
+/// Ejects a drive like Finder does; returns a readable message if it's in use.
+#[tauri::command]
+async fn eject_volume(path: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let run = |verb: &str| {
+            std::process::Command::new("/usr/sbin/diskutil").arg(verb).arg(&path).output()
+        };
+        let out = run("eject").map_err(err)?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let out2 = run("unmount").map_err(err)?;
+        if out2.status.success() {
+            return Ok(());
+        }
+        let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(path.clone());
+        return Err(if msg.to_lowercase().contains("in use") || msg.to_lowercase().contains("busy") || msg.is_empty() {
+            format!("\"{name}\" can't be ejected because it's in use. Close any files or apps using it and try again.")
+        } else {
+            format!("\"{name}\" couldn't be ejected: {msg}")
+        });
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = path;
+        Err("Eject isn't supported on this system yet.".into())
+    }
+}
+
 // ---------- Search (current folder and all subfolders) ----------
 
 #[derive(Default)]
@@ -949,6 +1123,8 @@ pub fn run() {
             cancel_transfer,
             undo_move,
             search_start,
+            volumes,
+            eject_volume,
             search_cancel,
             thumbnail
         ])
@@ -1063,5 +1239,12 @@ mod tests {
         names.sort();
         assert_eq!(names, vec!["a.dta", "b.dta", "c.dta"]); // not hidden, not inside the .app
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn volumes_have_sizes() {
+        let v = tauri::async_runtime::block_on(volumes());
+        assert!(v[0].is_boot && v[0].path == "/");
+        assert!(v[0].total > 0 && v[0].free <= v[0].total);
     }
 }

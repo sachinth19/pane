@@ -285,3 +285,29 @@ input { font: inherit; color: inherit; }
 .transfer-facts dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .transfer-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
 .status-note { color: var(--muted); }
+
+/* ---------- Sidebar extras ---------- */
+.nav-chevron { display: grid; place-items: center; width: 16px; height: 20px; border-radius: 3px; }
+.nav-chevron:hover { background: var(--hover-subtle); }
+.nav-eject { margin-left: auto; display: none; place-items: center; width: 24px; height: 24px; border-radius: 4px; color: var(--muted); }
+.nav-item:hover .nav-eject, .nav-item.selected .nav-eject { display: grid; }
+.nav-eject:hover { background: var(--hover-subtle); color: var(--text); }
+
+/* ---------- This PC ---------- */
+.pc-view { padding: 8px 24px 24px; }
+.pc-section { margin-bottom: 12px; }
+.pc-heading { display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; color: var(--muted); font-weight: 600; font-size: 13px; }
+.pc-rule { flex: 1; height: 1px; background: var(--border); margin-left: 8px; }
+.pc-grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 0 4px 18px; }
+.pc-folder, .pc-drive { border-radius: 4px; border: 1px solid transparent; outline: none; }
+.pc-folder:hover, .pc-drive:hover { background: var(--hover); }
+.pc-folder.selected, .pc-drive.selected { background: var(--selected); border-color: var(--accent); }
+.pc-folder { width: 200px; height: 56px; display: flex; align-items: center; gap: 12px; padding: 0 12px; font-size: 13px; }
+.pc-drive { width: 280px; height: 72px; display: flex; align-items: center; gap: 12px; padding: 0 12px; }
+.pc-drive-info { flex: 1; min-width: 0; }
+.pc-drive-name { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc-bar { height: 14px; margin: 5px 0 4px; background: var(--border); border: 1px solid var(--control-border); }
+.pc-bar-fill { height: 100%; background: #26a0da; }
+.pc-bar-fill.full { background: #da2626; }
+[data-theme="dark"] .pc-bar { background: #3a3a3a; }
+.pc-drive-free { color: var(--muted); font-size: 12px; }

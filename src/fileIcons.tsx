@@ -6,6 +6,7 @@ import {
   HardDrive20Regular, Storage20Regular, Box20Regular, WindowApps20Regular, TextFont20Regular,
   Book20Regular, Database20Regular, Mail20Regular, Calendar20Regular, Settings20Regular,
   Key20Regular, DocumentJavascript20Regular, AppGeneric20Regular, Star20Filled, DocumentData20Regular,
+  UsbStick20Regular, Globe20Regular, Laptop20Regular,
 } from "@fluentui/react-icons";
 import type { FluentIcon } from "@fluentui/react-icons";
 import type { Location } from "./api";
@@ -67,6 +68,22 @@ const LOC: Record<Location["kind"] | "favorite", IconDef> = {
 export function LocationIcon({ kind }: { kind: Location["kind"] | "favorite" }) {
   const [Icon, color] = LOC[kind];
   return <Icon style={{ color, fontSize: 20, flexShrink: 0 }} />;
+}
+
+/** Drive icon: internal disk, external/USB drive or network share. */
+export function DriveIcon({ kind, size = 20 }: { kind: "internal" | "external" | "network"; size?: number }) {
+  const [Icon, color]: IconDef = kind === "network" ? [Globe20Regular, "#0F7B9F"] : kind === "external" ? [UsbStick20Regular, "#4A6FA5"] : [HardDrive20Regular, "#6B7280"];
+  return <Icon style={{ color, fontSize: size, width: size, height: size, flexShrink: 0 }} />;
+}
+
+export function ThisPCIcon({ size = 20 }: { size?: number }) {
+  return <Laptop20Regular style={{ color: "#0067C0", fontSize: size, width: size, height: size, flexShrink: 0 }} />;
+}
+
+/** Bigger icons for the This PC page. */
+export function LocationIconLarge({ kind, size }: { kind: Location["kind"]; size: number }) {
+  const [Icon, color] = LOC[kind];
+  return <Icon style={{ color, fontSize: size, width: size, height: size, flexShrink: 0 }} />;
 }
 
 export function FavoriteStar() {

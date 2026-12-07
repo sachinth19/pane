@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- New **This PC** page, where Pane now opens: your main folders, and every drive with a usage bar and "free of" space, like Windows (the bar turns red when a drive is over 90% full)
+- Drives that are plugged in, unlocked or mounted while Pane is open now appear within a few seconds
+- **Eject** drives: right-click a drive (sidebar or This PC) or use the eject button next to it in the sidebar
+- External, internal and network drives get different icons
+- Address bar starts at This PC, and drives show by name (This PC › SanDisk › …)
+
 ## 0.2.0
 
 - Search now looks in the current folder **and all its subfolders**, like Windows Explorer. Results appear as they're found, with a Folder column showing where each file is

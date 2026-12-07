@@ -49,14 +49,26 @@ export const sep = (p: string) => (isWinPath(p) ? "\\" : "/");
 
 export interface Crumb { label: string; path: string }
 
-export function crumbs(path: string, rootLabel = "This PC"): Crumb[] {
-  const s = sep(path);
+/** The virtual "This PC" page (drives and main folders). */
+export const THIS_PC = "::thispc";
+let bootName = "Macintosh HD";
+export const setBootName = (name: string) => { bootName = name; };
+
+/** Breadcrumbs, Windows style: This PC > Macintosh HD > Users > …, or This PC > SanDisk > … for drives. */
+export function crumbs(path: string): Crumb[] {
+  const out: Crumb[] = [{ label: "This PC", path: THIS_PC }];
+  if (path === THIS_PC || !path) return out;
   const parts = path.split(/[\\/]/).filter(Boolean);
-  const out: Crumb[] = [];
-  if (s === "/") {
-    out.push({ label: rootLabel, path: "/" });
-    let acc = "";
-    for (const p of parts) { acc += "/" + p; out.push({ label: p, path: acc }); }
+  if (sep(path) === "/") {
+    let acc = "", start = 0;
+    if (parts[0] === "Volumes" && parts.length >= 2) {
+      acc = "/Volumes/" + parts[1];
+      out.push({ label: parts[1], path: acc });
+      start = 2;
+    } else {
+      out.push({ label: bootName, path: "/" });
+    }
+    for (const p of parts.slice(start)) { acc += "/" + p; out.push({ label: p, path: acc }); }
   } else {
     let acc = "";
     parts.forEach((p, i) => {
@@ -65,6 +77,13 @@ export function crumbs(path: string, rootLabel = "This PC"): Crumb[] {
     });
   }
   return out;
+}
+
+/** Drive capacities in decimal units, matching the drive's label and Finder ("1 TB"). */
+export function sizeDrive(bytes: number): string {
+  if (bytes >= 1e12) return `${(bytes / 1e12).toFixed(bytes >= 1e13 ? 0 : 2)} TB`;
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(bytes >= 1e11 ? 0 : 1)} GB`;
+  return `${Math.round(bytes / 1e6)} MB`;
 }
 
 export function parentOf(path: string): string | null {

@@ -35,6 +35,16 @@ export interface Properties {
   hidden: boolean;
 }
 
+export interface Volume {
+  name: string;
+  path: string;
+  total: number;
+  free: number;
+  kind: "internal" | "external" | "network";
+  ejectable: boolean;
+  is_boot: boolean;
+}
+
 export interface AppInfo {
   name: string;
   path: string;
@@ -67,6 +77,8 @@ export const api = {
   appsForFile: (path: string) => call<AppInfo[]>("apps_for_file", { path }),
   openWith: (paths: string[], app: string) => call<void>("open_with", { paths, app }),
   cancelTransfer: () => call<void>("cancel_transfer"),
+  volumes: () => call<Volume[]>("volumes"),
+  ejectVolume: (path: string) => call<void>("eject_volume", { path }),
 };
 
 export interface TransferProgress {
@@ -198,6 +210,7 @@ const HOME = "/Users/you";
 const now = Date.now();
 const day = 86_400_000;
 const mockFs: Record<string, Entry[]> = {};
+let mockEjected = false;
 
 function mk(dir: string, name: string, isDir: boolean, size = 0, ago = 1): Entry {
   const ext = !isDir && name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
@@ -228,6 +241,8 @@ function seed() {
   mockFs[F + "/x2"] = [mk(F + "/x2", "panel.dta", false, 8_400_000, 6), mk(F + "/x2", "old", true, 0, 9)];
   mockFs[F + "/x2/old"] = [mk(F + "/x2/old", "panel_v1.dta", false, 7_900_000, 40)];
   mockFs[F + "/x3"] = [mk(F + "/x3", "analysis.do", false, 4_000, 1)];
+  mockFs["/Volumes/SanDisk"] = [mk("/Volumes/SanDisk", "Photos 2025", true, 0, 20), mk("/Volumes/SanDisk", "thesis_backup.zip", false, 2_400_000_000, 3)];
+  mockFs["/Volumes/Backup"] = [mk("/Volumes/Backup", "Time Machine", true, 0, 2)];
   mockFs[HOME + "/Downloads"] = [
     mk(HOME + "/Downloads", "holiday.jpg", false, 3_200_000, 1),
     mk(HOME + "/Downloads", "setup.dmg", false, 120_000_000, 4),
@@ -322,6 +337,12 @@ async function mock(cmd: string, a: Record<string, any> = {}): Promise<unknown> 
     case "open_with": return;
     case "file_icons": return {};
     case "thumbnail": return null;
+    case "volumes": return [
+      { name: "Macintosh HD", path: "/", total: 494_000_000_000, free: 123_400_000_000, kind: "internal", ejectable: false, is_boot: true },
+      ...(mockEjected ? [] : [{ name: "SanDisk", path: "/Volumes/SanDisk", total: 1_000_000_000_000, free: 604_200_000_000, kind: "external", ejectable: true, is_boot: false }]),
+      { name: "Backup", path: "/Volumes/Backup", total: 2_000_000_000_000, free: 120_000_000_000, kind: "external", ejectable: true, is_boot: false },
+    ];
+    case "eject_volume": if (a.path === "/Volumes/SanDisk") mockEjected = true; return;
     case "cancel_transfer": return;
     case "properties": {
       const e = (mockFs[parentOf(a.path)] ?? []).find((x) => x.path === a.path);

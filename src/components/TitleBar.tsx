@@ -2,7 +2,7 @@ import { Add20Regular, Dismiss16Regular, Subtract16Regular, Maximize16Regular, S
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { inTauri } from "../api";
-import { FileIcon } from "../fileIcons";
+import { FileIcon, ThisPCIcon } from "../fileIcons";
 
 export interface TabInfo { id: number; title: string }
 
@@ -38,7 +38,7 @@ export function TitleBar({ tabs, active, onSelect, onClose, onNew }: Props) {
             onClick={() => onSelect(t.id)}
             title={t.title}
           >
-            <FileIcon isDir ext="" size={16} />
+            {t.title === "This PC" ? <ThisPCIcon size={16} /> : <FileIcon isDir ext="" size={16} />}
             <span className="tab-title">{t.title}</span>
             <button
               className="tab-close"

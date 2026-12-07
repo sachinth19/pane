@@ -43,6 +43,7 @@ whether Pane may access it — click **Allow**. To allow everything at once, add
 - Back, Forward, Up and Refresh; clickable breadcrumb address bar (click the empty part to type a path)
 - Search the current folder and all its subfolders (wildcards like `*.dta` work); right-click a result → Open file location
 - Command bar: New, Cut, Copy, Paste, Rename, Delete, Sort, View
+- A **This PC** start page with your folders and drives, showing free space like Windows; **Eject** drives from the sidebar or This PC
 - Navigation pane with Quick access folders, drives and your own **Favourites** (right-click a folder → Add to Favourites)
 - **Open with** in the right-click menu: the apps macOS suggests for a file, or **Choose another app**
 - **Drag and drop**: drag files onto folders, the sidebar or the address bar to move them (hold Option or Ctrl to copy); drop files in from Finder to copy them; drop a folder on **Favourites** to pin it

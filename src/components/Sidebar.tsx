@@ -4,14 +4,17 @@ import type { PositioningVirtualElement } from "@fluentui/react-components";
 import {
   ChevronDown12Regular, ChevronRight12Regular, Laptop20Regular, Star20Regular, Open20Regular,
   TabAdd20Regular, StarAdd20Regular, StarDismiss20Regular, ArrowUp20Regular, ArrowDown20Regular,
+  ArrowEject20Regular,
 } from "@fluentui/react-icons";
-import type { Location } from "../api";
-import { LocationIcon, FavoriteStar } from "../fileIcons";
-import { baseName } from "../format";
+import type { Location, Volume } from "../api";
+import { LocationIcon, FavoriteStar, DriveIcon } from "../fileIcons";
+import { baseName, THIS_PC } from "../format";
 
 interface Props {
   locations: Location[];
+  volumes: Volume[];
   favorites: string[];
+  onEject: (v: Volume) => void;
   current: string;
   onNavigate: (path: string) => void;
   onOpenInNewTab: (path: string) => void;
@@ -20,7 +23,7 @@ interface Props {
   onMoveFavorite: (path: string, delta: number) => void;
 }
 
-interface Ctx { x: number; y: number; path: string; favorite: boolean }
+interface Ctx { x: number; y: number; path: string; favorite: boolean; volume?: Volume }
 
 /** Navigation pane: Quick access, This PC (drives) and the user's Favourites. */
 export function Sidebar(p: Props) {
@@ -29,9 +32,7 @@ export function Sidebar(p: Props) {
   const [favOpen, setFavOpen] = useState(true);
   const [ctx, setCtx] = useState<Ctx | null>(null);
   const quick = p.locations.filter((l) => l.kind !== "drive");
-  const drives = p.locations.filter((l) => l.kind === "drive");
-
-  const item = (key: string, path: string, label: string, icon: React.ReactNode, favorite = false) => (
+  const item = (key: string, path: string, label: string, icon: React.ReactNode, favorite = false, volume?: Volume) => (
     <button
       key={key}
       className={"nav-item" + (path === p.current ? " selected" : "")}
@@ -39,17 +40,34 @@ export function Sidebar(p: Props) {
       style={{ paddingLeft: 24 }}
       onClick={() => p.onNavigate(path)}
       onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); p.onOpenInNewTab(path); } }}
-      onContextMenu={(e) => { e.preventDefault(); setCtx({ x: e.clientX, y: e.clientY, path, favorite }); }}
+      onContextMenu={(e) => { e.preventDefault(); setCtx({ x: e.clientX, y: e.clientY, path, favorite, volume }); }}
       title={path}
     >
       {icon}
       <span>{label}</span>
+      {volume?.ejectable && (
+        <span
+          className="nav-eject"
+          role="button"
+          title={`Eject ${volume.name}`}
+          onClick={(e) => { e.stopPropagation(); p.onEject(volume); }}
+        >
+          <ArrowEject20Regular />
+        </span>
+      )}
     </button>
   );
 
-  const group = (open: boolean, toggle: () => void, icon: React.ReactNode, label: string, fav = false) => (
-    <button className="nav-item nav-group" onClick={toggle} {...(fav ? { "data-drop-fav": "1" } : {})}>
-      {open ? <ChevronDown12Regular /> : <ChevronRight12Regular />}
+  /** Group header: the chevron folds it; the label can also open a page (This PC). */
+  const group = (open: boolean, toggle: () => void, icon: React.ReactNode, label: string, opts: { fav?: boolean; path?: string } = {}) => (
+    <button
+      className={"nav-item nav-group" + (opts.path && opts.path === p.current ? " selected" : "")}
+      onClick={opts.path ? () => p.onNavigate(opts.path!) : toggle}
+      {...(opts.fav ? { "data-drop-fav": "1" } : {})}
+    >
+      <span className="nav-chevron" onClick={(e) => { e.stopPropagation(); toggle(); }}>
+        {open ? <ChevronDown12Regular /> : <ChevronRight12Regular />}
+      </span>
       {icon}
       <span>{label}</span>
     </button>
@@ -67,12 +85,12 @@ export function Sidebar(p: Props) {
 
       <div className="nav-sep" />
 
-      {group(pcOpen, () => setPcOpen(!pcOpen), <Laptop20Regular style={{ color: "#0067C0" }} />, "This PC")}
-      {pcOpen && drives.map((l) => item("drive" + l.path, l.path, l.name, <LocationIcon kind="drive" />))}
+      {group(pcOpen, () => setPcOpen(!pcOpen), <Laptop20Regular style={{ color: "#0067C0" }} />, "This PC", { path: THIS_PC })}
+      {pcOpen && p.volumes.map((v) => item("drive" + v.path, v.path, v.name, <DriveIcon kind={v.kind} />, false, v))}
 
       <div className="nav-sep" />
 
-      {group(favOpen, () => setFavOpen(!favOpen), <FavoriteStar />, "Favourites", true)}
+      {group(favOpen, () => setFavOpen(!favOpen), <FavoriteStar />, "Favourites", { fav: true })}
       {favOpen && p.favorites.map((f) => item("fav" + f, f, baseName(f), <LocationIcon kind="favorite" />, true))}
       {favOpen && p.favorites.length === 0 && (
         <div className="nav-hint">Right-click a folder and choose <b>Add to Favourites</b>.</div>
@@ -95,6 +113,12 @@ export function Sidebar(p: Props) {
                 <MenuItem icon={<StarAdd20Regular />} disabled={p.favorites.includes(ctx.path)} onClick={() => p.onAddFavorite(ctx.path)}>
                   Add to Favourites
                 </MenuItem>
+              )}
+              {ctx.volume?.ejectable && (
+                <>
+                  <MenuDivider />
+                  <MenuItem icon={<ArrowEject20Regular />} onClick={() => p.onEject(ctx.volume!)}>Eject</MenuItem>
+                </>
               )}
             </MenuList>
           </MenuPopover>

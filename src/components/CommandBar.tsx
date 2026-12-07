@@ -32,6 +32,7 @@ interface Props {
   onProperties: () => void;
   detailsOpen: boolean;
   canUndo: boolean;
+  canCreate: boolean;
   onUndo: () => void;
   onToggleDetails: () => void;
 }
@@ -44,7 +45,7 @@ export function CommandBar(p: Props) {
     <div className="commandbar">
       <Menu>
         <MenuTrigger>
-          <button className="cmd primary"><AddCircle20Regular /><span>New</span><ChevronDown12Regular /></button>
+          <button className="cmd primary" disabled={!p.canCreate}><AddCircle20Regular /><span>New</span><ChevronDown12Regular /></button>
         </MenuTrigger>
         <MenuPopover>
           <MenuList>

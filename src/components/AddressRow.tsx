@@ -3,8 +3,8 @@ import {
   ChevronRight16Regular, Search20Regular,
 } from "@fluentui/react-icons";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { crumbs } from "../format";
-import { FileIcon } from "../fileIcons";
+import { crumbs, THIS_PC } from "../format";
+import { FileIcon, ThisPCIcon } from "../fileIcons";
 
 interface Props {
   path: string;
@@ -18,6 +18,7 @@ interface Props {
   onNavigate: (path: string) => Promise<boolean>;
   search: string;
   onSearch: (s: string) => void;
+  searchDisabled?: boolean;
 }
 
 export interface AddressRowHandle { editAddress: () => void; focusSearch: () => void }
@@ -35,11 +36,12 @@ export const AddressRow = forwardRef<AddressRowHandle, Props>(function AddressRo
     focusSearch: () => { searchRef.current?.focus(); searchRef.current?.select(); },
   }));
 
-  useEffect(() => { setText(p.path); setBad(false); }, [p.path, editing]);
+  useEffect(() => { setText(p.path === THIS_PC ? "This PC" : p.path); setBad(false); }, [p.path, editing]);
   useEffect(() => { if (editing) { inputRef.current?.focus(); inputRef.current?.select(); } }, [editing]);
 
   const submit = async () => {
-    const target = text.trim().replace(/^~/, "");
+    const typed = text.trim();
+    const target = /^this ?pc$/i.test(typed) ? THIS_PC : typed.replace(/^~/, "");
     if (await p.onNavigate(target || p.path)) setEditing(false);
     else setBad(true);
   };
@@ -73,7 +75,7 @@ export const AddressRow = forwardRef<AddressRowHandle, Props>(function AddressRo
           />
         ) : (
           <>
-            <span className="address-icon"><FileIcon isDir ext="" size={16} /></span>
+            <span className="address-icon">{p.path === THIS_PC ? <ThisPCIcon size={16} /> : <FileIcon isDir ext="" size={16} />}</span>
             {list.map((c, i) => (
               <span key={c.path} className="crumb-wrap">
                 <ChevronRight16Regular className="crumb-sep" />
@@ -91,6 +93,7 @@ export const AddressRow = forwardRef<AddressRowHandle, Props>(function AddressRo
       <div className="search">
         <input
           ref={searchRef}
+          disabled={p.searchDisabled}
           placeholder={`Search ${folderName}`}
           value={p.search}
           onChange={(e) => p.onSearch(e.target.value)}

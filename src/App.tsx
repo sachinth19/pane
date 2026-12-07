@@ -4,9 +4,9 @@ import {
 } from "@fluentui/react-components";
 import { api, inTauri, startSearch } from "./api";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import type { AppInfo, Entry, Location, Properties } from "./api";
+import type { AppInfo, Entry, Location, Properties, Volume } from "./api";
 import type { Clipboard, SortKey, Tab, ViewMode } from "./types";
-import { baseName, parentOf, typeLabel } from "./format";
+import { baseName, parentOf, typeLabel, THIS_PC, setBootName } from "./format";
 import { TitleBar } from "./components/TitleBar";
 import { AddressRow } from "./components/AddressRow";
 import type { AddressRowHandle } from "./components/AddressRow";
@@ -19,6 +19,7 @@ import type { ContextMenuState } from "./components/ContextMenu";
 import { PropertiesDialog } from "./components/PropertiesDialog";
 import { OpenWithDialog } from "./components/OpenWithDialog";
 import { DetailsPane } from "./components/DetailsPane";
+import { ThisPCView } from "./components/ThisPCView";
 import { TransferDialog } from "./components/TransferDialog";
 import { FileIcon } from "./fileIcons";
 
@@ -89,6 +90,8 @@ export default function App() {
 
   const tab = tabs.find((t) => t.id === activeId);
   const path = tab?.path ?? "";
+  const atPC = path === THIS_PC;
+  const [vols, setVols] = useState<Volume[]>([]);
 
   // ---------- startup ----------
   useEffect(() => {
@@ -96,7 +99,7 @@ export default function App() {
       const h = await api.homeDir();
       setHome(h);
       setLocations(await api.locations());
-      const t = newTab(h);
+      const t = newTab(THIS_PC); // open on This PC, like Windows
       setTabs([t]);
       setActiveId(t.id);
     })();
@@ -128,6 +131,7 @@ export default function App() {
     setFocusIdx(null);
     setRenaming(null);
     setSearch("");
+    if (path === THIS_PC) { setEntries([]); setLoadError(null); pendingSelect.current = null; return; }
     load(path, pendingSelect.current ?? undefined);
     pendingSelect.current = null;
   }, [path, activeId, load]);
@@ -135,7 +139,7 @@ export default function App() {
   // Search the current folder and every subfolder (like Windows Explorer), streaming results in.
   useEffect(() => {
     const q = search.trim();
-    if (!q || !path) { setSearchResults(null); setSearchBusy(false); setSearchTruncated(false); return; }
+    if (!q || !path || path === THIS_PC) { setSearchResults(null); setSearchBusy(false); setSearchTruncated(false); return; }
     let cancel: (() => void) | null = null;
     const t = window.setTimeout(() => {
       setSearchResults([]);
@@ -152,15 +156,40 @@ export default function App() {
 
   // Refresh when the window regains focus, so changes made elsewhere show up.
   useEffect(() => {
-    const onFocus = () => { if (path && !renaming) load(path); };
+    const onFocus = () => { if (path && path !== THIS_PC && !renaming) load(path); };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [path, renaming, load]);
 
   const refresh = async (selectPath?: string, rename?: boolean) => {
+    if (path === THIS_PC) { await refreshVolumes(); return; }
     if (search.trim()) setSearchNonce((n) => n + 1); // re-run the search after changes
     await load(path, selectPath, rename);
   };
+
+  // ---------- drives: noticed within a few seconds of being plugged in or unlocked ----------
+  const refreshVolumes = useCallback(async () => {
+    try {
+      const v = await api.volumes();
+      const boot = v.find((x) => x.is_boot);
+      if (boot) setBootName(boot.name);
+      setVols((old) => (JSON.stringify(old) === JSON.stringify(v) ? old : v));
+    } catch { /* keep the last list */ }
+  }, []);
+  useEffect(() => {
+    refreshVolumes();
+    const t = window.setInterval(refreshVolumes, 3000);
+    window.addEventListener("focus", refreshVolumes);
+    return () => { window.clearInterval(t); window.removeEventListener("focus", refreshVolumes); };
+  }, [refreshVolumes]);
+
+  const eject = (v: Volume) => guard(async () => {
+    await api.ejectVolume(v.path);
+    // tabs showing the drive go back to This PC
+    const inside = (p: string) => p === v.path || p.startsWith(v.path + "/");
+    setTabs((ts) => ts.map((t) => (inside(t.path) ? { ...t, path: THIS_PC, back: [], forward: [] } : t)));
+    await refreshVolumes();
+  });
 
   // ---------- visible, sorted items ----------
   const visible = useMemo(() => {
@@ -190,7 +219,7 @@ export default function App() {
   const navigate = useCallback(async (target: string, validate = true): Promise<boolean> => {
     if (!tab || !target) return false;
     if (target === tab.path) { load(target); return true; }
-    if (validate && !(await api.pathExists(target))) return false;
+    if (validate && target !== THIS_PC && !(await api.pathExists(target))) return false;
     updateTab((t) => ({ ...t, path: target, back: [...t.back, t.path], forward: [] }));
     return true;
   }, [tab, activeId, load]);
@@ -203,7 +232,7 @@ export default function App() {
   }));
   const goUp = () => { const p = parentOf(path); if (p) navigate(p, false); };
 
-  const openTab = (p = home) => { const t = newTab(p); setTabs((ts) => [...ts, t]); setActiveId(t.id); };
+  const openTab = (p = THIS_PC) => { const t = newTab(p); setTabs((ts) => [...ts, t]); setActiveId(t.id); };
   const closeTab = (id: number) => {
     setTabs((ts) => {
       if (ts.length === 1) return ts; // keep at least one tab
@@ -244,7 +273,7 @@ export default function App() {
     }
   };
   const paste = async () => {
-    if (!clipboard || transferring) return;
+    if (!clipboard || transferring || path === THIS_PC) return;
     const { mode, paths } = clipboard;
     if (mode === "cut") setClipboard(null);
     await runTransfer(paths, path, mode === "cut");
@@ -266,10 +295,10 @@ export default function App() {
       await refresh(np);
     });
   };
-  const newFolder = () => guard(async () => {
+  const newFolder = () => path !== THIS_PC && guard(async () => {
     setSearch(""); const p = await api.createFolder(path); pushUndo({ kind: "create", path: p, folder: true }); await load(path, p, true);
   });
-  const newFile = () => guard(async () => {
+  const newFile = () => path !== THIS_PC && guard(async () => {
     setSearch(""); const p = await api.createTextFile(path); pushUndo({ kind: "create", path: p, folder: false }); await load(path, p, true);
   });
 
@@ -447,6 +476,7 @@ export default function App() {
         const t = findTarget(x, y, pl.paths);
         highlight(null);
         const dest = t.dest ?? dragApi.current.path;
+        if (dest === THIS_PC) return;
         if (t.fav) { pl.paths.forEach((p) => dragApi.current.addFavorite(p)); return; }
         if (pl.paths.every((p) => parentOf(p) === dest)) return;
         dragApi.current.runTransfer(pl.paths, dest, false);
@@ -580,6 +610,7 @@ export default function App() {
           onNavigate={(p) => navigate(p)}
           search={search}
           onSearch={setSearch}
+          searchDisabled={atPC}
         />
         <CommandBar
           hasSelection={selectedPaths.length > 0}
@@ -603,6 +634,7 @@ export default function App() {
           onProperties={showProperties}
           detailsOpen={detailsOpen}
           canUndo={undoStack.length > 0}
+          canCreate={!atPC}
           onUndo={undo}
           onToggleDetails={toggleDetails}
         />
@@ -610,6 +642,8 @@ export default function App() {
       <div className="main">
         <Sidebar
           locations={locations}
+          volumes={vols}
+          onEject={eject}
           favorites={favorites}
           current={path}
           onNavigate={(p) => navigate(p)}
@@ -618,6 +652,17 @@ export default function App() {
           onRemoveFavorite={removeFavorite}
           onMoveFavorite={moveFavorite}
         />
+        {atPC ? (
+          <ThisPCView
+            folders={locations.filter((l) => l.kind !== "drive" && l.kind !== "home")}
+            volumes={vols}
+            favorites={favorites}
+            onOpen={(p) => navigate(p, false)}
+            onOpenInNewTab={(p) => openTab(p)}
+            onEject={eject}
+            onAddFavorite={addFavorite}
+          />
+        ) : (
         <FileView
           entries={visible}
           currentPath={path}
@@ -644,10 +689,11 @@ export default function App() {
           onRenameCommit={commitRename}
           onRenameCancel={() => setRenaming(null)}
         />
-        {detailsOpen && <DetailsPane selected={selectedEntries} folderPath={path} folderCount={visible.length} />}
+        )}
+        {detailsOpen && !atPC && <DetailsPane selected={selectedEntries} folderPath={path} folderCount={visible.length} />}
       </div>
       <StatusBar
-        count={visible.length}
+        count={atPC ? locations.filter((l) => l.kind !== "drive" && l.kind !== "home").length + vols.length : visible.length}
         selectedCount={selectedPaths.length}
         selectedBytes={selBytes}
         note={searchResults == null ? null
