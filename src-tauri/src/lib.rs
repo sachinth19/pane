@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter, Runtime, State};
 
 // ---------- Types sent to the UI ----------
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct Entry {
     name: String,
     path: String,
@@ -508,6 +508,133 @@ fn cancel_transfer(state: State<'_, TransferState>) {
     state.cancel.store(true, Ordering::Relaxed);
 }
 
+// ---------- Search (current folder and all subfolders) ----------
+
+#[derive(Default)]
+pub struct SearchState {
+    current: std::sync::atomic::AtomicU64,
+}
+
+#[derive(Serialize, Clone)]
+struct SearchBatch {
+    id: u64,
+    items: Vec<Entry>,
+    done: bool,
+    truncated: bool,
+    scanned_folders: u64,
+}
+
+/// Folders macOS shows as a single file: don't search inside them.
+const BUNDLES: &[&str] = &[
+    "app", "bundle", "framework", "plugin", "kext", "photoslibrary", "musiclibrary", "tvlibrary",
+    "imovielibrary", "fcpbundle", "xcarchive", "xcodeproj", "xcworkspace", "pkg", "mpkg", "rtfd", "pages", "numbers", "key",
+];
+const MAX_RESULTS: usize = 10_000;
+
+/// Case-insensitive match. "*" and "?" work as wildcards (like "*.dta");
+/// otherwise any name containing the text matches (".dta", "report").
+fn name_matches(name: &str, query: &str) -> bool {
+    let name = name.to_lowercase();
+    if !query.contains('*') && !query.contains('?') {
+        return name.contains(query);
+    }
+    fn glob(p: &[char], n: &[char]) -> bool {
+        let (mut pi, mut ni, mut star, mut mark) = (0, 0, None::<usize>, 0);
+        while ni < n.len() {
+            if pi < p.len() && (p[pi] == '?' || p[pi] == n[ni]) {
+                pi += 1;
+                ni += 1;
+            } else if pi < p.len() && p[pi] == '*' {
+                star = Some(pi);
+                mark = ni;
+                pi += 1;
+            } else if let Some(s) = star {
+                pi = s + 1;
+                mark += 1;
+                ni = mark;
+            } else {
+                return false;
+            }
+        }
+        while pi < p.len() && p[pi] == '*' {
+            pi += 1;
+        }
+        pi == p.len()
+    }
+    let p: Vec<char> = query.chars().collect();
+    let n: Vec<char> = name.chars().collect();
+    glob(&p, &n)
+}
+
+fn run_search<R: Runtime>(app: &AppHandle<R>, current: &std::sync::atomic::AtomicU64, id: u64, root: &Path, query: &str, show_hidden: bool) {
+    let query = query.trim().to_lowercase();
+    let mut stack = vec![root.to_path_buf()];
+    let mut batch: Vec<Entry> = Vec::new();
+    let (mut found, mut scanned) = (0usize, 0u64);
+    let mut last = Instant::now();
+    let mut truncated = false;
+    let send = |items: Vec<Entry>, done: bool, truncated: bool, scanned: u64| {
+        let _ = app.emit("search-results", SearchBatch { id, items, done, truncated, scanned_folders: scanned });
+    };
+
+    'walk: while let Some(dir) = stack.pop() {
+        if current.load(Ordering::Relaxed) != id {
+            return; // a newer search replaced this one
+        }
+        scanned += 1;
+        let Ok(rd) = fs::read_dir(&dir) else { continue };
+        let mut subdirs = Vec::new();
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if !show_hidden && is_hidden(&name) {
+                continue;
+            }
+            let path = e.path();
+            let ft = e.file_type().ok();
+            let is_real_dir = ft.map(|t| t.is_dir()).unwrap_or(false); // don't follow symlinks (avoids loops)
+            if name_matches(&name, &query) {
+                if let Some(entry) = to_entry(&path) {
+                    batch.push(entry);
+                    found += 1;
+                    if found >= MAX_RESULTS {
+                        truncated = true;
+                        break 'walk;
+                    }
+                }
+            }
+            if is_real_dir {
+                let ext = path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+                if !BUNDLES.contains(&ext.as_str()) {
+                    subdirs.push(path);
+                }
+            }
+        }
+        // visit subfolders in name order
+        subdirs.sort_by(|a, b| b.cmp(a));
+        stack.extend(subdirs);
+        if !batch.is_empty() && (batch.len() >= 200 || last.elapsed().as_millis() >= 150) {
+            send(std::mem::take(&mut batch), false, false, scanned);
+            last = Instant::now();
+        }
+    }
+    if current.load(Ordering::Relaxed) == id {
+        send(batch, true, truncated, scanned);
+    }
+}
+
+/// Starts a search; results arrive as "search-results" events tagged with `id`.
+#[tauri::command]
+async fn search_start(app: AppHandle, state: State<'_, SearchState>, root: String, query: String, show_hidden: bool, id: u64) -> Result<(), String> {
+    state.current.store(id, Ordering::Relaxed);
+    run_search(&app, &state.current, id, Path::new(&root), &query, show_hidden);
+    Ok(())
+}
+
+#[tauri::command]
+fn search_cancel(state: State<'_, SearchState>) {
+    state.current.store(0, Ordering::Relaxed);
+}
+
 // ---------- Thumbnails (Quick Look) ----------
 
 /// A Quick Look thumbnail as a PNG data URL, or null when there isn't one.
@@ -800,6 +927,7 @@ fn open_with(paths: Vec<String>, app: String) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .manage(TransferState::default())
+        .manage(SearchState::default())
         .invoke_handler(tauri::generate_handler![
             home_dir,
             locations,
@@ -820,6 +948,8 @@ pub fn run() {
             open_with,
             cancel_transfer,
             undo_move,
+            search_start,
+            search_cancel,
             thumbnail
         ])
         .run(tauri::generate_context!())
@@ -889,6 +1019,49 @@ mod tests {
         // a copy reports where each copy went
         let copied = transfer(&handle, &cancel, vec![src.join("sub/a.txt").to_string_lossy().to_string()], d.clone(), false).unwrap();
         assert_eq!(copied[0].1, dst.join("a.txt").to_string_lossy());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn matching() {
+        assert!(name_matches("data1.DTA", ".dta"));
+        assert!(name_matches("data1.dta", "*.dta"));
+        assert!(!name_matches("data1.dta.bak", "*.dta"));
+        assert!(name_matches("x1_report.dta", "x?_*"));
+        assert!(!name_matches("notes.txt", ".dta"));
+    }
+
+    #[test]
+    fn search_walks_subfolders() {
+        use std::sync::{Arc, Mutex};
+        use tauri::Listener;
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let root = tmp("s");
+        for d in ["x1", "x2/deep", "x3", ".hidden", "Thing.app"] {
+            fs::create_dir_all(root.join(d)).unwrap();
+        }
+        for f in ["a.dta", "x1/b.dta", "x2/deep/c.dta", "x3/notes.txt", ".hidden/d.dta", "Thing.app/e.dta"] {
+            fs::write(root.join(f), b"1").unwrap();
+        }
+        let got = Arc::new(Mutex::new(Vec::<String>::new()));
+        let done = Arc::new(Mutex::new(false));
+        let (g, d) = (got.clone(), done.clone());
+        handle.listen("search-results", move |ev| {
+            let v: serde_json::Value = serde_json::from_str(ev.payload()).unwrap();
+            for it in v["items"].as_array().unwrap() {
+                g.lock().unwrap().push(it["name"].as_str().unwrap().to_string());
+            }
+            if v["done"].as_bool().unwrap() {
+                *d.lock().unwrap() = true;
+            }
+        });
+        let current = std::sync::atomic::AtomicU64::new(7);
+        run_search(&handle, &current, 7, &root, "*.dta", false);
+        assert!(*done.lock().unwrap());
+        let mut names = got.lock().unwrap().clone();
+        names.sort();
+        assert_eq!(names, vec!["a.dta", "b.dta", "c.dta"]); // not hidden, not inside the .app
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -41,7 +41,7 @@ whether Pane may access it — click **Allow**. To allow everything at once, add
 
 - Windows 11 window: tabs in the title bar, minimise / maximise / close on the right
 - Back, Forward, Up and Refresh; clickable breadcrumb address bar (click the empty part to type a path)
-- Search box that filters the current folder
+- Search the current folder and all its subfolders (wildcards like `*.dta` work); right-click a result → Open file location
 - Command bar: New, Cut, Copy, Paste, Rename, Delete, Sort, View
 - Navigation pane with Quick access folders, drives and your own **Favourites** (right-click a folder → Add to Favourites)
 - **Open with** in the right-click menu: the apps macOS suggests for a file, or **Choose another app**

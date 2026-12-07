@@ -32,6 +32,8 @@ const TYPES: Record<string, string> = {
   "7z": "7Z File", dmg: "Disk Image File", app: "Application", exe: "Application",
   html: "HTML Document", css: "CSS Source File", js: "JavaScript File", ts: "TypeScript File",
   tsx: "TSX File", json: "JSON File", py: "Python File", rs: "Rust Source File",
+  dta: "Stata Data File", do: "Stata Do-file", sav: "SPSS Data File", rds: "R Data File", rdata: "R Workspace",
+  sas7bdat: "SAS Data File", parquet: "Parquet File", ipynb: "Jupyter Notebook", r: "R Script",
 };
 
 export function typeLabel(isDir: boolean, ext: string): string {

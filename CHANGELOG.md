@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- Search now looks in the current folder **and all its subfolders**, like Windows Explorer. Results appear as they're found, with a Folder column showing where each file is
+- Wildcards in search: `*.dta`, `report_??.pdf`
+- Right-click a search result → **Open file location**
+- Icons and type names for research data files (Stata .dta/.do, R, SPSS, SAS, Parquet, Jupyter…)
+
 ## 0.1.0 — first release
 
 - Windows 11 style window: tabs in the title bar, minimise / maximise / close on the right

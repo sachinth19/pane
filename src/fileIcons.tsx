@@ -5,7 +5,7 @@ import {
   SlideText20Regular, Apps20Regular, Home20Regular, Desktop20Regular, ArrowDownload20Regular,
   HardDrive20Regular, Storage20Regular, Box20Regular, WindowApps20Regular, TextFont20Regular,
   Book20Regular, Database20Regular, Mail20Regular, Calendar20Regular, Settings20Regular,
-  Key20Regular, DocumentJavascript20Regular, AppGeneric20Regular, Star20Filled,
+  Key20Regular, DocumentJavascript20Regular, AppGeneric20Regular, Star20Filled, DocumentData20Regular,
 } from "@fluentui/react-icons";
 import type { FluentIcon } from "@fluentui/react-icons";
 import type { Location } from "./api";
@@ -38,6 +38,9 @@ add("ts tsx jsx json html css scss py rs swift c cpp h java go sh rb php kt", [C
 add("ttf otf woff woff2", [TextFont20Regular, "#5C2D91"]);
 add("epub mobi", [Book20Regular, "#8B5E3C"]);
 add("db sqlite sql", [Database20Regular, "#4A6FA5"]);
+// statistics / research data (Stata, R, SPSS, SAS, MATLAB, Parquet…)
+add("dta sav zsav por rds rdata rda sas7bdat xpt mat h5 hdf5 parquet feather arrow dat", [DocumentData20Regular, "#1F7A8C"]);
+add("do ado r rmd ipynb sas sps m jl", [Code20Regular, "#1F7A8C"]);
 add("eml msg", [Mail20Regular, "#0078D4"]);
 add("ics", [Calendar20Regular, "#0078D4"]);
 add("plist ini conf cfg yaml yml toml env", [Settings20Regular, "#6B7280"]);

@@ -9,6 +9,8 @@ import { dateTime, sizeKB, typeLabel } from "../format";
 interface Props {
   entries: Entry[];
   currentPath: string;
+  /** Set while showing search results: adds a Folder column relative to this root. */
+  searchRoot: string | null;
   view: ViewMode;
   selected: Set<string>;
   cutPaths: Set<string>;
@@ -25,12 +27,21 @@ interface Props {
   onRenameCancel: () => void;
 }
 
-const COLS: { key: SortKey; label: string; width: number; align?: "right" }[] = [
-  { key: "name", label: "Name", width: 320 },
-  { key: "modified", label: "Date modified", width: 170 },
-  { key: "type", label: "Type", width: 170 },
-  { key: "size", label: "Size", width: 100, align: "right" },
+const COLS: { key: SortKey; label: string; width: number; align?: "right"; searchOnly?: boolean }[] = [
+  { key: "name", label: "Name", width: 300 },
+  { key: "folder", label: "Folder", width: 240, searchOnly: true },
+  { key: "modified", label: "Date modified", width: 160 },
+  { key: "type", label: "Type", width: 150 },
+  { key: "size", label: "Size", width: 90, align: "right" },
 ];
+
+/** "folder1/x1" for a result inside the search root. */
+export function relativeFolder(path: string, root: string): string {
+  const parent = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
+  const rootName = root.split(/[\\/]/).filter(Boolean).pop() ?? root;
+  if (parent === root || parent + "/" === root) return rootName;
+  return parent.startsWith(root) ? rootName + parent.slice(root.replace(/[\\/]$/, "").length) : parent;
+}
 
 /** Inline rename box. Like Windows, it pre-selects the name without the extension. */
 function RenameBox({ entry, onCommit, onCancel }: { entry: Entry; onCommit: (n: string) => void; onCancel: () => void }) {
@@ -67,14 +78,16 @@ function RenameBox({ entry, onCommit, onCancel }: { entry: Entry; onCommit: (n: 
 }
 
 export function FileView(p: Props) {
-  const [widths, setWidths] = useState(COLS.map((c) => c.width));
+  const [allWidths, setAllWidths] = useState<Record<string, number>>(() => Object.fromEntries(COLS.map((c) => [c.key, c.width])));
+  const cols = COLS.filter((c) => !c.searchOnly || p.searchRoot != null);
+  const widths = cols.map((c) => allWidths[c.key]);
 
   const startResize = (i: number, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    const startX = e.clientX, start = widths[i];
+    const startX = e.clientX, start = widths[i], key = cols[i].key;
     const move = (ev: MouseEvent) =>
-      setWidths((w) => w.map((v, j) => (j === i ? Math.max(60, start + ev.clientX - startX) : v)));
+      setAllWidths((w) => ({ ...w, [key]: Math.max(60, start + ev.clientX - startX) }));
     const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
@@ -124,7 +137,7 @@ export function FileView(p: Props) {
   return (
     <div className="file-area details-view" {...background}>
       <div className="details-header" style={{ gridTemplateColumns: grid }}>
-        {COLS.map((c, i) => (
+        {cols.map((c, i) => (
           <div key={c.key} className={"col-head" + (c.align === "right" ? " right" : "")} onClick={() => p.onSort(c.key)}>
             {p.sortKey === c.key && (
               <span className="sort-arrow">{p.sortAsc ? <ChevronUp12Regular /> : <ChevronDown12Regular />}</span>
@@ -147,6 +160,7 @@ export function FileView(p: Props) {
             onContextMenu={(ev) => p.onContextMenu(ev, e)}
           >
             <div className="cell name-cell"><FileIcon isDir={e.is_dir} ext={e.extension} size={18} />{name(e)}</div>
+            {p.searchRoot != null && <div className="cell muted" title={e.path}>{relativeFolder(e.path, p.searchRoot)}</div>}
             <div className="cell muted">{dateTime(e.modified)}</div>
             <div className="cell muted">{typeLabel(e.is_dir, e.extension)}</div>
             <div className="cell muted right">{e.is_dir ? "" : sizeKB(e.size)}</div>

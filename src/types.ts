@@ -1,4 +1,4 @@
-export type SortKey = "name" | "modified" | "type" | "size";
+export type SortKey = "name" | "modified" | "type" | "size" | "folder";
 export type ViewMode = "details" | "icons";
 
 export interface Tab {

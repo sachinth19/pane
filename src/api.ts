@@ -1,6 +1,7 @@
 // Thin wrapper over the Rust commands. When opened in a normal browser
 // (npm run dev without Tauri) it falls back to fake data so you can work on the UI.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 export interface Entry {
   name: string;
@@ -77,6 +78,50 @@ export interface TransferProgress {
   total_files: number;
   current: string;
   finished: boolean;
+}
+
+// ---------- Search in this folder and all subfolders ----------
+
+type SearchCallback = (items: Entry[], done: boolean, truncated: boolean) => void;
+const searchHandlers = new Map<number, SearchCallback>();
+let searchSeq = 0;
+let searchListening: Promise<void> | null = null;
+
+/** Starts a search; `onItems` receives results in batches. Returns a function that cancels it. */
+export function startSearch(root: string, query: string, showHidden: boolean, onItems: SearchCallback): () => void {
+  const id = ++searchSeq;
+  searchHandlers.set(id, onItems);
+  if (!inTauri) {
+    // browser preview: search the sample files
+    setTimeout(() => {
+      const q = query.trim().toLowerCase();
+      const re = /[*?]/.test(q) ? new RegExp("^" + q.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$") : null;
+      const out: Entry[] = [];
+      const walk = (dir: string) => (mockFs[dir] ?? []).forEach((e) => {
+        if (!showHidden && e.hidden) return;
+        const n = e.name.toLowerCase();
+        if (re ? re.test(n) : n.includes(q)) out.push(e);
+        if (e.is_dir) walk(e.path);
+      });
+      walk(root);
+      searchHandlers.get(id)?.(out, true, false);
+    }, 50);
+  } else {
+    if (!searchListening) {
+      searchListening = listen<{ id: number; items: Entry[]; done: boolean; truncated: boolean }>("search-results", (e) => {
+        const h = searchHandlers.get(e.payload.id);
+        if (h) h(e.payload.items, e.payload.done, e.payload.truncated);
+        if (e.payload.done) searchHandlers.delete(e.payload.id);
+      }).then(() => {});
+    }
+    // wait until the listener is ready, so a quick search can't finish unheard
+    searchListening.then(() => invoke("search_start", { root, query, showHidden, id }))
+      .catch(() => searchHandlers.get(id)?.([], true, false));
+  }
+  return () => {
+    searchHandlers.delete(id);
+    if (inTauri) invoke("search_cancel").catch(() => {});
+  };
 }
 
 // ---------- Thumbnails (Quick Look), at most 4 at a time ----------
@@ -176,6 +221,13 @@ function seed() {
     mk(HOME + "/Documents", "Presentation.pptx", false, 5_400_000, 9),
     mk(HOME + "/Documents", "app.tsx", false, 9_800, 1),
   ];
+  const F = HOME + "/Documents/folder1";
+  mockFs[HOME + "/Documents"].push(mk(HOME + "/Documents", "folder1", true, 0, 1));
+  mockFs[F] = [mk(F, "x1", true), mk(F, "x2", true), mk(F, "x3", true), mk(F, "summary.dta", false, 52_000, 2), mk(F, "readme.txt", false, 900, 3)];
+  mockFs[F + "/x1"] = [mk(F + "/x1", "survey_2024.dta", false, 1_200_000, 4), mk(F + "/x1", "codebook.pdf", false, 300_000, 4)];
+  mockFs[F + "/x2"] = [mk(F + "/x2", "panel.dta", false, 8_400_000, 6), mk(F + "/x2", "old", true, 0, 9)];
+  mockFs[F + "/x2/old"] = [mk(F + "/x2/old", "panel_v1.dta", false, 7_900_000, 40)];
+  mockFs[F + "/x3"] = [mk(F + "/x3", "analysis.do", false, 4_000, 1)];
   mockFs[HOME + "/Downloads"] = [
     mk(HOME + "/Downloads", "holiday.jpg", false, 3_200_000, 1),
     mk(HOME + "/Downloads", "setup.dmg", false, 120_000_000, 4),

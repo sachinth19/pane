@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Dialog, DialogSurface, DialogBody, DialogTitle, DialogContent, DialogActions, Button,
 } from "@fluentui/react-components";
-import { api, inTauri } from "./api";
+import { api, inTauri, startSearch } from "./api";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { AppInfo, Entry, Location, Properties } from "./api";
 import type { Clipboard, SortKey, Tab, ViewMode } from "./types";
@@ -74,6 +74,11 @@ export default function App() {
   const [detailsOpen, setDetailsOpen] = useState(() => loadFlag(DETAILS_KEY));
   const [transferring, setTransferring] = useState(false);
   const [undoStack, setUndoStack] = useState<UndoOp[]>([]);
+  const [searchResults, setSearchResults] = useState<Entry[] | null>(null);
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [searchTruncated, setSearchTruncated] = useState(false);
+  const [searchNonce, setSearchNonce] = useState(0);
+  const pendingSelect = useRef<string | null>(null);
   const pushUndo = (op: UndoOp) => setUndoStack((s) => [...s.slice(-49), op]);
   const [ghost, setGhost] = useState<DragGhost | null>(null);
   const drag = useRef<{ x: number; y: number; paths: string[]; active: boolean; singleOnUp: string | null } | null>(null);
@@ -123,8 +128,27 @@ export default function App() {
     setFocusIdx(null);
     setRenaming(null);
     setSearch("");
-    load(path);
+    load(path, pendingSelect.current ?? undefined);
+    pendingSelect.current = null;
   }, [path, activeId, load]);
+
+  // Search the current folder and every subfolder (like Windows Explorer), streaming results in.
+  useEffect(() => {
+    const q = search.trim();
+    if (!q || !path) { setSearchResults(null); setSearchBusy(false); setSearchTruncated(false); return; }
+    let cancel: (() => void) | null = null;
+    const t = window.setTimeout(() => {
+      setSearchResults([]);
+      setSearchBusy(true);
+      setSearchTruncated(false);
+      setSelected(new Set());
+      cancel = startSearch(path, q, showHidden, (items, done, truncated) => {
+        if (items.length) setSearchResults((r) => [...(r ?? []), ...items]);
+        if (done) { setSearchBusy(false); setSearchTruncated(truncated); }
+      });
+    }, 250);
+    return () => { window.clearTimeout(t); cancel?.(); };
+  }, [search, path, showHidden, searchNonce]);
 
   // Refresh when the window regains focus, so changes made elsewhere show up.
   useEffect(() => {
@@ -133,24 +157,29 @@ export default function App() {
     return () => window.removeEventListener("focus", onFocus);
   }, [path, renaming, load]);
 
-  const refresh = (selectPath?: string, rename?: boolean) => load(path, selectPath, rename);
+  const refresh = async (selectPath?: string, rename?: boolean) => {
+    if (search.trim()) setSearchNonce((n) => n + 1); // re-run the search after changes
+    await load(path, selectPath, rename);
+  };
 
   // ---------- visible, sorted items ----------
   const visible = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const list = entries.filter((e) => (showHidden || !e.hidden) && (!q || e.name.toLowerCase().includes(q)));
+    const source = searchResults ?? entries;
+    const list = source.filter((e) => showHidden || !e.hidden);
+    const folderOf = (e: Entry) => e.path.slice(0, Math.max(e.path.lastIndexOf("/"), e.path.lastIndexOf("\\")));
     const dir = sortAsc ? 1 : -1;
     const cmp = (a: Entry, b: Entry): number => {
       switch (sortKey) {
         case "modified": return ((a.modified ?? 0) - (b.modified ?? 0)) * dir;
         case "size": return (a.size - b.size) * dir;
         case "type": return typeLabel(a.is_dir, a.extension).localeCompare(typeLabel(b.is_dir, b.extension)) * dir;
+        case "folder": return folderOf(a).localeCompare(folderOf(b), undefined, { numeric: true }) * dir;
         default: return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }) * dir;
       }
     };
     // Windows keeps folders together, before files.
     return list.sort((a, b) => (a.is_dir !== b.is_dir ? (a.is_dir ? -1 : 1) : cmp(a, b) || a.name.localeCompare(b.name)));
-  }, [entries, search, showHidden, sortKey, sortAsc]);
+  }, [entries, searchResults, showHidden, sortKey, sortAsc]);
 
   const selectedEntries = visible.filter((e) => selected.has(e.path));
   const selectedPaths = selectedEntries.map((e) => e.path);
@@ -238,10 +267,10 @@ export default function App() {
     });
   };
   const newFolder = () => guard(async () => {
-    setSearch(""); const p = await api.createFolder(path); pushUndo({ kind: "create", path: p, folder: true }); await refresh(p, true);
+    setSearch(""); const p = await api.createFolder(path); pushUndo({ kind: "create", path: p, folder: true }); await load(path, p, true);
   });
   const newFile = () => guard(async () => {
-    setSearch(""); const p = await api.createTextFile(path); pushUndo({ kind: "create", path: p, folder: false }); await refresh(p, true);
+    setSearch(""); const p = await api.createTextFile(path); pushUndo({ kind: "create", path: p, folder: false }); await load(path, p, true);
   });
 
   /** Ctrl+Z / Cmd+Z: reverse the last move, copy, rename or new item. */
@@ -592,13 +621,16 @@ export default function App() {
         <FileView
           entries={visible}
           currentPath={path}
+          searchRoot={searchResults != null ? path : null}
           view={view}
           selected={selected}
           cutPaths={new Set(clipboard?.mode === "cut" ? clipboard.paths : [])}
           renaming={renaming}
           sortKey={sortKey}
           sortAsc={sortAsc}
-          emptyText={loadError ? `Can't open this folder. ${loadError}` : search ? "No items match your search." : "This folder is empty."}
+          emptyText={loadError ? `Can't open this folder. ${loadError}`
+            : search.trim() ? (searchBusy || searchResults == null ? "Searching…" : "No items match your search.")
+            : "This folder is empty."}
           onSort={(k) => { if (k === sortKey) setSortAsc(!sortAsc); else { setSortKey(k); setSortAsc(true); } }}
           onItemMouseDown={onItemMouseDown}
           onOpen={openEntry}
@@ -618,6 +650,10 @@ export default function App() {
         count={visible.length}
         selectedCount={selectedPaths.length}
         selectedBytes={selBytes}
+        note={searchResults == null ? null
+          : searchBusy ? `Searching ${baseName(path)} and subfolders…`
+          : searchTruncated ? "Showing the first 10,000 results"
+          : `Search results in ${baseName(path)} and subfolders`}
         view={view}
         onView={setView}
       />
@@ -631,6 +667,15 @@ export default function App() {
         isFavorite={selectedPaths.length === 1 && favorites.includes(selectedPaths[0])}
         currentIsFavorite={favorites.includes(path)}
         undoLabel={undoStack.length ? undoLabel(undoStack[undoStack.length - 1]) : null}
+        inSearch={searchResults != null}
+        onOpenLocation={() => {
+          const target = selectedPaths[0];
+          const parent = target ? parentOf(target) : null;
+          if (!target || !parent) return;
+          if (parent === path) { setSearch(""); setSelected(new Set([target])); return; }
+          pendingSelect.current = target;
+          navigate(parent, false);
+        }}
         onUndo={undo}
         openWithApps={openWithApps}
         onClose={() => setCtx(null)}

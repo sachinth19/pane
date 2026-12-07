@@ -284,3 +284,4 @@ input { font: inherit; color: inherit; }
 .transfer-facts dt { color: var(--muted); }
 .transfer-facts dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .transfer-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+.status-note { color: var(--muted); }

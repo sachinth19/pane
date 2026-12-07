@@ -6,11 +6,12 @@ interface Props {
   count: number;
   selectedCount: number;
   selectedBytes: number | null;
+  note?: string | null;
   view: ViewMode;
   onView: (v: ViewMode) => void;
 }
 
-export function StatusBar({ count, selectedCount, selectedBytes, view, onView }: Props) {
+export function StatusBar({ count, selectedCount, selectedBytes, note, view, onView }: Props) {
   return (
     <div className="statusbar">
       <span>{count.toLocaleString()} {count === 1 ? "item" : "items"}</span>
@@ -23,6 +24,7 @@ export function StatusBar({ count, selectedCount, selectedBytes, view, onView }:
           </span>
         </>
       )}
+      {note && <><span className="status-sep">|</span><span className="status-note">{note}</span></>}
       <div className="cmd-spacer" />
       <button className={"status-btn" + (view === "details" ? " on" : "")} onClick={() => onView("details")} title="Details">
         <TextBulletListLtr20Regular />

@@ -4,7 +4,7 @@ import {
   Open20Regular, Cut20Regular, Copy20Regular, ClipboardPaste20Regular, Rename20Regular,
   Delete20Regular, Info20Regular, FolderAdd20Regular, DocumentAdd20Regular, ArrowClockwise20Regular,
   DocumentCopy20Regular, AppsList20Regular, AppGeneric20Regular, TabAdd20Regular, StarAdd20Regular,
-  StarDismiss20Regular, ArrowUndo20Regular,
+  StarDismiss20Regular, ArrowUndo20Regular, FolderOpen20Regular,
 } from "@fluentui/react-icons";
 import type { AppInfo } from "../api";
 import { AppIcon } from "../fileIcons";
@@ -23,6 +23,8 @@ interface Props {
   currentIsFavorite: boolean;
   openWithApps: AppInfo[] | null;
   undoLabel: string | null;
+  inSearch: boolean;
+  onOpenLocation: () => void;
   onUndo: () => void;
   onClose: () => void;
   onOpen: () => void;
@@ -86,6 +88,7 @@ export function ContextMenu(p: Props) {
           <MenuList>
             <MenuItem icon={<Open20Regular />} secondaryContent="Enter" onClick={p.onOpen}><b>Open</b></MenuItem>
             {p.singleFolder && <MenuItem icon={<TabAdd20Regular />} onClick={p.onOpenInNewTab}>Open in new tab</MenuItem>}
+            {p.inSearch && p.single && <MenuItem icon={<FolderOpen20Regular />} onClick={p.onOpenLocation}>Open file location</MenuItem>}
             {openWith}
             {p.singleFolder && (
               p.isFavorite
