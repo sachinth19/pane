@@ -1,0 +1,284 @@
+// Thin wrapper over the Rust commands. When opened in a normal browser
+// (npm run dev without Tauri) it falls back to fake data so you can work on the UI.
+import { invoke } from "@tauri-apps/api/core";
+
+export interface Entry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  modified: number | null;
+  created: number | null;
+  extension: string;
+  hidden: boolean;
+  readonly: boolean;
+}
+
+export interface Location {
+  name: string;
+  path: string;
+  kind: "home" | "desktop" | "downloads" | "documents" | "pictures" | "music" | "videos" | "drive";
+}
+
+export interface Properties {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  files: number;
+  folders: number;
+  created: number | null;
+  modified: number | null;
+  accessed: number | null;
+  readonly: boolean;
+  hidden: boolean;
+}
+
+export interface AppInfo {
+  name: string;
+  path: string;
+  is_default: boolean;
+}
+
+export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (!inTauri) return mock(cmd, args) as Promise<T>;
+  return invoke<T>(cmd, args);
+}
+
+export const api = {
+  homeDir: () => call<string>("home_dir"),
+  locations: () => call<Location[]>("locations"),
+  listDir: (path: string) => call<Entry[]>("list_dir", { path }),
+  pathExists: (path: string) => call<boolean>("path_exists", { path }),
+  open: (path: string) => call<void>("open_path", { path }),
+  /** Returns [original, new] path pairs, used for undo. */
+  copy: (paths: string[], dest: string) => call<[string, string][]>("copy_items", { paths, dest }),
+  move: (paths: string[], dest: string) => call<[string, string][]>("move_items", { paths, dest }),
+  undoMove: (pairs: [string, string][]) => call<void>("undo_move", { pairs }),
+  trash: (paths: string[]) => call<void>("trash_items", { paths }),
+  rename: (path: string, newName: string) => call<string>("rename_item", { path, newName }),
+  createFolder: (dir: string) => call<string>("create_folder", { dir }),
+  createTextFile: (dir: string) => call<string>("create_text_file", { dir }),
+  properties: (path: string) => call<Properties>("properties", { path }),
+  allApps: () => call<AppInfo[]>("all_apps"),
+  appsForFile: (path: string) => call<AppInfo[]>("apps_for_file", { path }),
+  openWith: (paths: string[], app: string) => call<void>("open_with", { paths, app }),
+  cancelTransfer: () => call<void>("cancel_transfer"),
+};
+
+export interface TransferProgress {
+  op: "copy" | "move";
+  dest: string;
+  done_bytes: number;
+  total_bytes: number;
+  done_files: number;
+  total_files: number;
+  current: string;
+  finished: boolean;
+}
+
+// ---------- Thumbnails (Quick Look), at most 4 at a time ----------
+
+const THUMB_EXT = new Set("jpg jpeg png gif heic heif webp bmp tiff tif svg ico psd raw cr2 nef arw dng pdf mp4 mov m4v avi mkv webm".split(" "));
+export const hasThumbnail = (ext: string) => THUMB_EXT.has(ext);
+
+const thumbCache = new Map<string, string | null>();
+const thumbQueue: (() => Promise<void>)[] = [];
+let thumbRunning = 0;
+function pumpThumbs() {
+  while (thumbRunning < 4 && thumbQueue.length) {
+    const job = thumbQueue.shift()!;
+    thumbRunning++;
+    job().finally(() => { thumbRunning--; pumpThumbs(); });
+  }
+}
+export function cachedThumb(path: string, modified: number | null) {
+  return thumbCache.get(`${path}|${modified}`);
+}
+/** Quick Look thumbnail (PNG data URL) or null if the file has none. */
+export function getThumbnail(path: string, modified: number | null, size = 256): Promise<string | null> {
+  const key = `${path}|${modified}`;
+  if (thumbCache.has(key)) return Promise.resolve(thumbCache.get(key)!);
+  return new Promise((resolve) => {
+    thumbQueue.push(async () => {
+      let v: string | null = null;
+      try { v = await call<string | null>("thumbnail", { path, size }); } catch { /* no thumbnail */ }
+      thumbCache.set(key, v);
+      resolve(v);
+    });
+    pumpThumbs();
+  });
+}
+
+// ---------- App icons: cached, and fetched in small batches ----------
+
+const iconCache = new Map<string, string | null>();
+const waiting = new Map<string, ((v: string | null) => void)[]>();
+let queued: string[] = [];
+let timer: number | undefined;
+
+async function flushIcons() {
+  timer = undefined;
+  const batch = queued;
+  queued = [];
+  for (let i = 0; i < batch.length; i += 30) {
+    const chunk = batch.slice(i, i + 30);
+    let result: Record<string, string> = {};
+    try { result = await call<Record<string, string>>("file_icons", { paths: chunk }); } catch { /* fall back to generic icon */ }
+    for (const p of chunk) {
+      const v = result[p] ?? null;
+      iconCache.set(p, v);
+      (waiting.get(p) ?? []).forEach((cb) => cb(v));
+      waiting.delete(p);
+    }
+  }
+}
+
+/** PNG data URL of a file's or app's macOS icon, or null if unavailable. */
+export function getIcon(path: string): Promise<string | null> {
+  if (iconCache.has(path)) return Promise.resolve(iconCache.get(path)!);
+  return new Promise((resolve) => {
+    if (!waiting.has(path)) { waiting.set(path, []); queued.push(path); }
+    waiting.get(path)!.push(resolve);
+    if (timer === undefined) timer = window.setTimeout(flushIcons, 25);
+  });
+}
+export const cachedIcon = (path: string) => iconCache.get(path);
+
+// ---------------- Browser preview data ----------------
+
+const HOME = "/Users/you";
+const now = Date.now();
+const day = 86_400_000;
+const mockFs: Record<string, Entry[]> = {};
+
+function mk(dir: string, name: string, isDir: boolean, size = 0, ago = 1): Entry {
+  const ext = !isDir && name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  return {
+    name, path: `${dir === "/" ? "" : dir}/${name}`, is_dir: isDir, size,
+    modified: now - ago * day, created: now - ago * 2 * day, extension: ext,
+    hidden: name.startsWith("."), readonly: false,
+  };
+}
+function seed() {
+  mockFs["/"] = [mk("/", "Users", true), mk("/", "Applications", true), mk("/", "Library", true)];
+  mockFs["/Users"] = [mk("/Users", "you", true)];
+  mockFs[HOME] = ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"].map((n, i) =>
+    mk(HOME, n, true, 0, i + 1));
+  mockFs[HOME + "/Documents"] = [
+    mk(HOME + "/Documents", "Projects", true, 0, 3),
+    mk(HOME + "/Documents", "Invoices", true, 0, 12),
+    mk(HOME + "/Documents", "Resume.pdf", false, 184_320, 5),
+    mk(HOME + "/Documents", "Budget 2026.xlsx", false, 48_200, 2),
+    mk(HOME + "/Documents", "Notes.txt", false, 2_100, 0.2),
+    mk(HOME + "/Documents", "Presentation.pptx", false, 5_400_000, 9),
+    mk(HOME + "/Documents", "app.tsx", false, 9_800, 1),
+  ];
+  mockFs[HOME + "/Downloads"] = [
+    mk(HOME + "/Downloads", "holiday.jpg", false, 3_200_000, 1),
+    mk(HOME + "/Downloads", "setup.dmg", false, 120_000_000, 4),
+    mk(HOME + "/Downloads", "archive.zip", false, 22_000_000, 7),
+    mk(HOME + "/Downloads", "song.mp3", false, 6_100_000, 30),
+    mk(HOME + "/Downloads", "clip.mp4", false, 88_000_000, 2),
+  ];
+}
+seed();
+
+async function mock(cmd: string, a: Record<string, any> = {}): Promise<unknown> {
+  const parentOf = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
+  switch (cmd) {
+    case "home_dir": return HOME;
+    case "locations": return [
+      { name: "Home", path: HOME, kind: "home" },
+      { name: "Desktop", path: HOME + "/Desktop", kind: "desktop" },
+      { name: "Downloads", path: HOME + "/Downloads", kind: "downloads" },
+      { name: "Documents", path: HOME + "/Documents", kind: "documents" },
+      { name: "Pictures", path: HOME + "/Pictures", kind: "pictures" },
+      { name: "Music", path: HOME + "/Music", kind: "music" },
+      { name: "Videos", path: HOME + "/Movies", kind: "videos" },
+      { name: "Macintosh HD", path: "/", kind: "drive" },
+    ];
+    case "list_dir": return [...(mockFs[a.path] ?? [])];
+    case "path_exists": return a.path in mockFs || a.path === "/";
+    case "open_path": return;
+    case "create_folder": case "create_text_file": {
+      const base = cmd === "create_folder" ? "New folder" : "New Text Document";
+      const ext = cmd === "create_folder" ? "" : ".txt";
+      const list = (mockFs[a.dir] ??= []);
+      let name = base + ext, n = 2;
+      while (list.some((e) => e.name === name)) name = `${base} (${n++})${ext}`;
+      const e = mk(a.dir, name, cmd === "create_folder", 0, 0);
+      list.push(e);
+      if (e.is_dir) mockFs[e.path] = [];
+      return e.path;
+    }
+    case "rename_item": {
+      const list = mockFs[parentOf(a.path)] ?? [];
+      const e = list.find((x) => x.path === a.path);
+      if (!e) throw "Not found";
+      if (list.some((x) => x.name === a.newName && x !== e)) throw `There is already a file with the name "${a.newName}".`;
+      const np = parentOf(a.path) + "/" + a.newName;
+      Object.assign(e, mk(parentOf(a.path), a.newName, e.is_dir, e.size, 0));
+      return np;
+    }
+    case "trash_items": {
+      for (const p of a.paths) {
+        const d = parentOf(p);
+        mockFs[d] = (mockFs[d] ?? []).filter((x) => x.path !== p);
+      }
+      return;
+    }
+    case "undo_move": {
+      for (const [orig, cur] of a.pairs as [string, string][]) {
+        const from = parentOf(cur), to = parentOf(orig);
+        const e = (mockFs[from] ?? []).find((x) => x.path === cur);
+        if (!e) continue;
+        mockFs[from] = mockFs[from].filter((x) => x !== e);
+        (mockFs[to] ??= []).push(mk(to, orig.slice(to.length + 1), e.is_dir, e.size, 0));
+      }
+      return;
+    }
+    case "copy_items": case "move_items": {
+      const pairs: [string, string][] = [];
+      for (const p of a.paths) {
+        const src = (mockFs[parentOf(p)] ?? []).find((x) => x.path === p);
+        if (!src) continue;
+        if (cmd === "move_items") mockFs[parentOf(p)] = mockFs[parentOf(p)].filter((x) => x !== src);
+        const dest = (mockFs[a.dest] ??= []);
+        let name = src.name;
+        if (dest.some((x) => x.name === name)) {
+          const dot = src.is_dir ? -1 : name.lastIndexOf(".");
+          name = dot > 0 ? `${name.slice(0, dot)} - Copy${name.slice(dot)}` : `${name} - Copy`;
+        }
+        dest.push(mk(a.dest, name, src.is_dir, src.size, 0));
+        pairs.push([p, `${a.dest}/${name}`]);
+      }
+      return pairs;
+    }
+    case "all_apps": return ["Calculator", "Chess", "Google Chrome", "Preview", "QuickTime Player", "Safari", "TextEdit", "Visual Studio Code", "VLC"]
+      .map((n) => ({ name: n, path: `/Applications/${n}.app`, is_default: false }));
+    case "apps_for_file": {
+      const ext = String(a.path).split(".").pop();
+      const sets: Record<string, string[]> = {
+        txt: ["TextEdit", "Visual Studio Code", "Pages"], pdf: ["Preview", "Google Chrome", "Safari"],
+        jpg: ["Preview", "Photos"], xlsx: ["Numbers", "Microsoft Excel"], mp3: ["Music", "QuickTime Player", "VLC"],
+      };
+      return (sets[ext ?? ""] ?? ["TextEdit"]).map((n, i) => ({ name: n, path: `/Applications/${n}.app`, is_default: i === 0 }));
+    }
+    case "open_with": return;
+    case "file_icons": return {};
+    case "thumbnail": return null;
+    case "cancel_transfer": return;
+    case "properties": {
+      const e = (mockFs[parentOf(a.path)] ?? []).find((x) => x.path === a.path);
+      return {
+        name: e?.name ?? a.path, path: a.path, is_dir: e?.is_dir ?? true, size: e?.size ?? 0,
+        files: 3, folders: 1, created: e?.created ?? now, modified: e?.modified ?? now,
+        accessed: now, readonly: false, hidden: false,
+      };
+    }
+  }
+  throw `Unknown command ${cmd}`;
+}

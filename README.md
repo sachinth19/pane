@@ -1,0 +1,141 @@
+# Pane
+
+**A file manager for macOS that looks and works like Windows 11 File Explorer.**
+
+If you've moved from Windows to a Mac and miss Explorer — Enter to open, F2 to rename,
+Ctrl+X / Ctrl+V to move files, Backspace to go back, a real address bar — Pane is for you.
+
+![Pane screenshot](docs/screenshot.png)
+
+## Download
+
+Get the latest `.dmg` from the [**Releases**](../../releases/latest) page.
+It's one app that runs on both Apple Silicon (M1/M2/M3/M4) and Intel Macs, macOS 11 or newer.
+
+1. Open the `.dmg` and drag **Pane** into **Applications**.
+2. Open it once using the steps below.
+
+### Opening Pane for the first time
+
+Pane is free and open source, but it isn't signed with a paid Apple Developer ID yet,
+so macOS will say it "can't be opened" or that Apple "can't check it for malicious software".
+To open it anyway:
+
+1. Double-click **Pane** in Applications and click **Done** / **OK** on the warning.
+2. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to the Pane message.
+3. Confirm with your password. After this, Pane opens normally.
+
+If macOS instead says the app "is damaged", run this once in Terminal, then open it again:
+
+```bash
+xattr -cr /Applications/Pane.app
+```
+
+### Allowing access to your folders
+
+The first time you open Desktop, Documents, Downloads or an external drive, macOS asks
+whether Pane may access it — click **Allow**. To allow everything at once, add Pane under
+**System Settings → Privacy & Security → Full Disk Access**.
+
+## Features
+
+- Windows 11 window: tabs in the title bar, minimise / maximise / close on the right
+- Back, Forward, Up and Refresh; clickable breadcrumb address bar (click the empty part to type a path)
+- Search box that filters the current folder
+- Command bar: New, Cut, Copy, Paste, Rename, Delete, Sort, View
+- Navigation pane with Quick access folders, drives and your own **Favourites** (right-click a folder → Add to Favourites)
+- **Open with** in the right-click menu: the apps macOS suggests for a file, or **Choose another app**
+- **Drag and drop**: drag files onto folders, the sidebar or the address bar to move them (hold Option or Ctrl to copy); drop files in from Finder to copy them; drop a folder on **Favourites** to pin it
+- **Thumbnails** for photos, videos and PDFs in Large icons view, and a **Details pane** (Details button or Alt+Shift+P) with a big preview
+- **Undo** (Cmd+Z / Ctrl+Z) for moves, copies, renames and new items
+- **Progress window** with time remaining and Cancel for large copies and moves
+- Distinct icons for disk images, archives, installers, fonts, code and more
+- Details view with sortable, resizable columns, plus a Large icons view
+- Right-click menus, Properties window, status bar with item counts and sizes
+- Follows macOS light / dark mode
+- Delete moves items to the Trash, so they can be recovered
+
+## Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| Enter | Open |
+| F2 (or a slow second click) | Rename |
+| Delete, or Cmd+Backspace | Move to Trash |
+| Backspace / Alt+← | Back |
+| Alt+→ | Forward |
+| Alt+↑ | Up one folder |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste files |
+| Ctrl+Z (or Cmd+Z) | Undo the last move, copy, rename or new item |
+| Ctrl+A | Select all |
+| Ctrl+Shift+N | New folder |
+| Ctrl+Shift+C | Copy as path |
+| Ctrl+T / Ctrl+W | New tab / Close tab |
+| Ctrl+L or Alt+D | Type in the address bar |
+| Ctrl+F or Ctrl+E | Search |
+| F5 | Refresh |
+| Alt+Enter | Properties |
+| Alt+Shift+P | Show / hide the Details pane |
+| Arrows, Shift+Arrows, Home, End | Move / extend selection |
+| Type a letter | Jump to an item starting with it |
+
+Cmd works in place of Ctrl too, except Cmd+W, which macOS uses to close the window.
+
+## Build from source
+
+You need the Xcode Command Line Tools (`xcode-select --install`), [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) (LTS).
+
+```bash
+npm install
+npm run tauri dev      # run with live reload
+npm run tauri build    # make Pane.app and a .dmg in src-tauri/target/release/bundle/
+```
+
+`npm run dev` opens just the interface in a browser at http://localhost:1420 with sample files — handy for design work, no Rust needed.
+
+### Project layout
+
+```
+src/                     React front end (Fluent UI)
+  App.tsx                state, navigation, actions, keyboard handling
+  components/            TitleBar, AddressRow, CommandBar, Sidebar, FileView, StatusBar, ContextMenu, PropertiesDialog
+  api.ts                 calls into Rust (+ sample data for browser preview)
+  styles.css             the Windows 11 look (light + dark colours at the top)
+src-tauri/
+  src/lib.rs             file operations: list, open, copy, move, trash, rename, new, properties
+  tauri.conf.json        app name, version, window and bundle settings
+.github/workflows/       release build
+```
+
+## Making a release
+
+Releases are made automatically by GitHub Actions when changes are merged into `main`.
+
+1. On a branch, update the version number in **three** places: `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, and add notes to `CHANGELOG.md`.
+2. Open a pull request. The **CI** check builds the app to make sure nothing is broken.
+3. Merge it into `main`. The **Release** workflow sees the new version, builds the universal `.dmg` (about 10–15 minutes) and publishes **Pane vX.Y.Z** on the Releases page.
+
+Merges that don't change the version don't create a release. You can also start a release by hand from **Actions → Release → Run workflow**.
+
+## Roadmap
+
+- Drag files out of Pane into other apps
+- Ask before replacing files with the same name
+- Search inside subfolders
+- Pin folders to Quick access; remember open tabs
+- Translucent Mica-style background
+
+Issues and pull requests are welcome.
+
+## Credits
+
+- Built with [Tauri](https://tauri.app), [React](https://react.dev) and [Fluent UI React](https://react.fluentui.dev)
+- Icons: [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) (MIT)
+- Font: [Selawik](https://github.com/microsoft/Selawik) (SIL Open Font License 1.1, see `src/fonts/Selawik-LICENSE.txt`)
+
+Pane is an independent project. It is not affiliated with or endorsed by Microsoft or Apple.
+Windows is a trademark of Microsoft Corporation.
+
+## License
+
+[MIT](LICENSE)

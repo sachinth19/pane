@@ -1,0 +1,20 @@
+# Changelog
+
+## 0.1.0 — first release
+
+- Windows 11 style window: tabs in the title bar, minimise / maximise / close on the right
+- Back, Forward, Up, Refresh, breadcrumb address bar you can also type into
+- Search box that filters the current folder
+- Command bar: New folder / text document, Cut, Copy, Paste, Rename, Delete, Sort, View
+- Navigation pane with Quick access folders, drives and Favourites (right-click a folder → Add to Favourites; reorder or remove from the sidebar)
+- Open with: right-click a file to pick from suggested apps (with their icons) or choose any installed app
+- Open in new tab for folders
+- Drag and drop: move by dragging onto folders, the sidebar or the address bar (Option/Ctrl to copy); drop files in from Finder; drop folders on Favourites
+- Thumbnails for photos, videos and PDFs, and a Details pane with a large preview (Alt+Shift+P)
+- Undo with Cmd+Z / Ctrl+Z: puts moved files back, sends copies to the Trash, reverses renames and new items
+- Progress window with time remaining and Cancel for big copies and moves
+- Different icons for disk images (.dmg), archives (.zip), installers (.pkg), fonts, code files and more
+- Details view (sortable, resizable columns) and Large icons view
+- Right-click menus, Properties window, status bar
+- Windows keyboard shortcuts (Enter, F2, Delete, Backspace, Ctrl+C/X/V, Ctrl+Shift+N, Ctrl+T…)
+- Light and dark mode that follow macOS

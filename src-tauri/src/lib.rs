@@ -1,0 +1,894 @@
+//! File-system back end. Every command the UI calls lives here.
+
+use serde::Serialize;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Runtime, State};
+
+// ---------- Types sent to the UI ----------
+
+#[derive(Serialize)]
+pub struct Entry {
+    name: String,
+    path: String,
+    is_dir: bool,
+    size: u64,
+    modified: Option<u64>,
+    created: Option<u64>,
+    extension: String,
+    hidden: bool,
+    readonly: bool,
+}
+
+#[derive(Serialize)]
+pub struct Location {
+    name: String,
+    path: String,
+    kind: String, // "home" | "desktop" | "downloads" | "documents" | "pictures" | "music" | "videos" | "drive"
+}
+
+#[derive(Serialize)]
+pub struct Properties {
+    name: String,
+    path: String,
+    is_dir: bool,
+    size: u64,
+    files: u64,
+    folders: u64,
+    created: Option<u64>,
+    modified: Option<u64>,
+    accessed: Option<u64>,
+    readonly: bool,
+    hidden: bool,
+}
+
+// ---------- Helpers ----------
+
+fn ms(t: io::Result<SystemTime>) -> Option<u64> {
+    t.ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+}
+
+fn err<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+fn is_hidden(name: &str) -> bool {
+    name.starts_with('.')
+}
+
+fn to_entry(path: &Path) -> Option<Entry> {
+    let name = path.file_name()?.to_string_lossy().to_string();
+    // follow symlinks so linked folders behave like folders
+    let meta = fs::metadata(path).or_else(|_| fs::symlink_metadata(path)).ok()?;
+    Some(Entry {
+        hidden: is_hidden(&name),
+        extension: path
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default(),
+        name,
+        path: path.to_string_lossy().to_string(),
+        is_dir: meta.is_dir(),
+        size: if meta.is_dir() { 0 } else { meta.len() },
+        modified: ms(meta.modified()),
+        created: ms(meta.created()),
+        readonly: meta.permissions().readonly(),
+    })
+}
+
+/// Windows-style free name: "a.txt" -> "a - Copy.txt" -> "a - Copy (2).txt"
+fn copy_name(dest_dir: &Path, src: &Path) -> PathBuf {
+    let candidate = dest_dir.join(src.file_name().unwrap_or_default());
+    if !candidate.exists() {
+        return candidate;
+    }
+    let is_dir = src.is_dir();
+    let stem = if is_dir {
+        src.file_name().unwrap_or_default().to_string_lossy().to_string()
+    } else {
+        src.file_stem().unwrap_or_default().to_string_lossy().to_string()
+    };
+    let ext = if is_dir {
+        String::new()
+    } else {
+        src.extension()
+            .map(|e| format!(".{}", e.to_string_lossy()))
+            .unwrap_or_default()
+    };
+    let mut n = 1;
+    loop {
+        let label = if n == 1 {
+            format!("{stem} - Copy{ext}")
+        } else {
+            format!("{stem} - Copy ({n}){ext}")
+        };
+        let p = dest_dir.join(label);
+        if !p.exists() {
+            return p;
+        }
+        n += 1;
+    }
+}
+
+/// Windows-style free name for new items: "New folder", "New folder (2)", ...
+fn numbered_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    let first = dir.join(format!("{stem}{ext}"));
+    if !first.exists() {
+        return first;
+    }
+    let mut n = 2;
+    loop {
+        let p = dir.join(format!("{stem} ({n}){ext}"));
+        if !p.exists() {
+            return p;
+        }
+        n += 1;
+    }
+}
+
+fn walk_size(path: &Path, files: &mut u64, folders: &mut u64) -> u64 {
+    let mut total = 0;
+    if let Ok(rd) = fs::read_dir(path) {
+        for e in rd.flatten() {
+            if let Ok(m) = e.metadata() {
+                if m.is_dir() {
+                    *folders += 1;
+                    total += walk_size(&e.path(), files, folders);
+                } else {
+                    *files += 1;
+                    total += m.len();
+                }
+            }
+        }
+    }
+    total
+}
+
+// ---------- Commands ----------
+
+#[tauri::command]
+fn home_dir() -> String {
+    dirs::home_dir()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| "/".into())
+}
+
+#[tauri::command]
+fn locations() -> Vec<Location> {
+    let mut out = Vec::new();
+    let mut push = |name: &str, p: Option<PathBuf>, kind: &str| {
+        if let Some(p) = p {
+            if p.exists() {
+                out.push(Location {
+                    name: name.into(),
+                    path: p.to_string_lossy().to_string(),
+                    kind: kind.into(),
+                });
+            }
+        }
+    };
+    push("Home", dirs::home_dir(), "home");
+    push("Desktop", dirs::desktop_dir(), "desktop");
+    push("Downloads", dirs::download_dir(), "downloads");
+    push("Documents", dirs::document_dir(), "documents");
+    push("Pictures", dirs::picture_dir(), "pictures");
+    push("Music", dirs::audio_dir(), "music");
+    push("Videos", dirs::video_dir(), "videos");
+
+    // Drives ("This PC")
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(rd) = fs::read_dir("/Volumes") {
+            for e in rd.flatten() {
+                out.push(Location {
+                    name: e.file_name().to_string_lossy().to_string(),
+                    path: e.path().to_string_lossy().to_string(),
+                    kind: "drive".into(),
+                });
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        for letter in b'A'..=b'Z' {
+            let root = format!("{}:\\", letter as char);
+            if Path::new(&root).exists() {
+                out.push(Location {
+                    name: format!("Local Disk ({}:)", letter as char),
+                    path: root,
+                    kind: "drive".into(),
+                });
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        out.push(Location {
+            name: "File System".into(),
+            path: "/".into(),
+            kind: "drive".into(),
+        });
+    }
+    out
+}
+
+#[tauri::command]
+async fn list_dir(path: String) -> Result<Vec<Entry>, String> {
+    let rd = fs::read_dir(&path).map_err(err)?;
+    let mut items: Vec<Entry> = rd.flatten().filter_map(|e| to_entry(&e.path())).collect();
+    items.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(items)
+}
+
+#[tauri::command]
+fn parent_dir(path: String) -> Option<String> {
+    Path::new(&path)
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn path_exists(path: String) -> bool {
+    Path::new(&path).is_dir()
+}
+
+#[tauri::command]
+fn open_path(path: String) -> Result<(), String> {
+    open::that_detached(&path).map_err(err)
+}
+
+// ---------- Copy / move with progress ----------
+
+#[derive(Default)]
+pub struct TransferState {
+    cancel: AtomicBool,
+}
+
+#[derive(Serialize, Clone)]
+struct Progress {
+    op: String,
+    dest: String,
+    done_bytes: u64,
+    total_bytes: u64,
+    done_files: u64,
+    total_files: u64,
+    current: String,
+    finished: bool,
+}
+
+struct Prog<'a, R: Runtime> {
+    app: &'a AppHandle<R>,
+    cancel: &'a AtomicBool,
+    p: Progress,
+    last: Instant,
+}
+
+impl<R: Runtime> Prog<'_, R> {
+    fn emit(&mut self, force: bool) {
+        if force || self.last.elapsed().as_millis() >= 100 {
+            self.last = Instant::now();
+            let _ = self.app.emit("transfer-progress", self.p.clone());
+        }
+    }
+    fn check(&self) -> io::Result<()> {
+        if self.cancel.load(Ordering::Relaxed) {
+            Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn measure(path: &Path, bytes: &mut u64, files: &mut u64) {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_dir() => {
+            if let Ok(rd) = fs::read_dir(path) {
+                for e in rd.flatten() {
+                    measure(&e.path(), bytes, files);
+                }
+            }
+        }
+        Ok(m) => {
+            *bytes += m.len();
+            *files += 1;
+        }
+        Err(_) => {}
+    }
+}
+
+#[cfg(unix)]
+fn same_device(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(x), Ok(y)) => x.dev() == y.dev(),
+        _ => false,
+    }
+}
+#[cfg(not(unix))]
+fn same_device(_: &Path, _: &Path) -> bool {
+    false
+}
+
+const CHUNK: usize = 1 << 20; // 1 MB
+
+fn copy_file<R: Runtime>(src: &Path, dst: &Path, pr: &mut Prog<R>, fast: bool) -> io::Result<()> {
+    pr.check()?;
+    pr.p.current = src.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let meta = fs::metadata(src)?;
+    let len = meta.len();
+    if fast || len < 4 * CHUNK as u64 {
+        // Same drive (APFS clones instantly) or a small file: let the OS copy it.
+        fs::copy(src, dst)?;
+        pr.p.done_bytes += len;
+    } else {
+        let result = (|| -> io::Result<()> {
+            let mut r = fs::File::open(src)?;
+            let mut w = fs::File::create(dst)?;
+            let mut buf = vec![0u8; CHUNK];
+            loop {
+                pr.check()?;
+                let n = r.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                w.write_all(&buf[..n])?;
+                pr.p.done_bytes += n as u64;
+                pr.emit(false);
+            }
+            if let Ok(t) = meta.modified() {
+                let _ = w.set_modified(t);
+            }
+            let _ = fs::set_permissions(dst, meta.permissions());
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(dst);
+        }
+        result?;
+    }
+    pr.p.done_files += 1;
+    pr.emit(false);
+    Ok(())
+}
+
+fn copy_tree<R: Runtime>(src: &Path, dst: &Path, pr: &mut Prog<R>, fast: bool) -> io::Result<()> {
+    let m = fs::symlink_metadata(src)?;
+    #[cfg(unix)]
+    if m.file_type().is_symlink() {
+        std::os::unix::fs::symlink(fs::read_link(src)?, dst)?;
+        pr.p.done_files += 1;
+        return Ok(());
+    }
+    if m.is_dir() {
+        fs::create_dir_all(dst)?;
+        for e in fs::read_dir(src)? {
+            let e = e?;
+            copy_tree(&e.path(), &dst.join(e.file_name()), pr, fast)?;
+        }
+        Ok(())
+    } else {
+        copy_file(src, dst, pr, fast)
+    }
+}
+
+type Pair = (String, String);
+
+/// Copies (or moves) each (source, target) pair with progress events.
+/// Returns the pairs that finished; on error or cancel, the half-done item is removed.
+fn run_jobs<R: Runtime>(app: &AppHandle<R>, cancel: &AtomicBool, jobs: Vec<(PathBuf, PathBuf)>, is_move: bool, dest_label: String) -> io::Result<Vec<Pair>> {
+    let mut done: Vec<Pair> = Vec::new();
+    if jobs.is_empty() {
+        return Ok(done);
+    }
+    let (mut bytes, mut files) = (0, 0);
+    for (src, _) in &jobs {
+        measure(src, &mut bytes, &mut files);
+    }
+    let mut pr = Prog {
+        app,
+        cancel,
+        last: Instant::now(),
+        p: Progress {
+            op: if is_move { "move".into() } else { "copy".into() },
+            dest: dest_label,
+            done_bytes: 0,
+            total_bytes: bytes,
+            done_files: 0,
+            total_files: files,
+            current: String::new(),
+            finished: false,
+        },
+    };
+    pr.emit(true);
+
+    let mut result: io::Result<()> = Ok(());
+    for (src, target) in &jobs {
+        let fast = target.parent().map(|d| same_device(src, d)).unwrap_or(false);
+        if let Err(e) = copy_tree(src, target, &mut pr, fast) {
+            let _ = if target.is_dir() { fs::remove_dir_all(target) } else { fs::remove_file(target) };
+            result = Err(e);
+            break;
+        }
+        if is_move {
+            let removed = if src.is_dir() { fs::remove_dir_all(src) } else { fs::remove_file(src) };
+            if let Err(e) = removed {
+                result = Err(e);
+                break;
+            }
+        }
+        done.push((src.to_string_lossy().to_string(), target.to_string_lossy().to_string()));
+    }
+    pr.p.finished = true;
+    pr.emit(true);
+    result.map(|_| done)
+}
+
+fn io_to_string(e: io::Error) -> String {
+    if e.kind() == io::ErrorKind::Interrupted { "__cancelled__".into() } else { e.to_string() }
+}
+
+/// Copies or moves items into `dest`. Returns (original, new) path pairs so the UI can undo.
+fn transfer<R: Runtime>(app: &AppHandle<R>, cancel: &AtomicBool, paths: Vec<String>, dest: String, is_move: bool) -> Result<Vec<Pair>, String> {
+    cancel.store(false, Ordering::Relaxed);
+    let dest_path = PathBuf::from(&dest);
+    let mut renamed: Vec<Pair> = Vec::new();
+    let mut jobs: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for p in paths {
+        let src = PathBuf::from(&p);
+        if is_move && src.parent() == Some(dest_path.as_path()) {
+            continue; // moving into the same folder does nothing, like Windows
+        }
+        if dest_path.starts_with(&src) {
+            return Err(format!("The destination folder is a subfolder of the source folder: {}", src.display()));
+        }
+        let target = copy_name(&dest_path, &src);
+        // A move on the same drive is just a rename: instant, no progress needed.
+        if is_move && fs::rename(&src, &target).is_ok() {
+            renamed.push((p, target.to_string_lossy().to_string()));
+            continue;
+        }
+        jobs.push((src, target));
+    }
+    let mut done = run_jobs(app, cancel, jobs, is_move, dest).map_err(io_to_string)?;
+    renamed.append(&mut done);
+    Ok(renamed)
+}
+
+#[tauri::command]
+async fn copy_items(app: AppHandle, state: State<'_, TransferState>, paths: Vec<String>, dest: String) -> Result<Vec<Pair>, String> {
+    transfer(&app, &state.cancel, paths, dest, false)
+}
+
+#[tauri::command]
+async fn move_items(app: AppHandle, state: State<'_, TransferState>, paths: Vec<String>, dest: String) -> Result<Vec<Pair>, String> {
+    transfer(&app, &state.cancel, paths, dest, true)
+}
+
+/// Undo of a move: puts each item back at exactly its original path.
+fn move_back<R: Runtime>(app: &AppHandle<R>, cancel: &AtomicBool, pairs: Vec<Pair>) -> Result<(), String> {
+    cancel.store(false, Ordering::Relaxed);
+    let mut jobs = Vec::new();
+    let mut label = String::new();
+    for (orig, cur) in pairs {
+        let (o, c) = (PathBuf::from(&orig), PathBuf::from(&cur));
+        if !c.exists() {
+            continue; // already gone or moved elsewhere
+        }
+        if o.exists() {
+            return Err(format!("Can't undo the move because \"{}\" already exists.", o.display()));
+        }
+        if let Some(parent) = o.parent() {
+            fs::create_dir_all(parent).map_err(err)?;
+            label = parent.to_string_lossy().to_string();
+        }
+        if fs::rename(&c, &o).is_err() {
+            jobs.push((c, o));
+        }
+    }
+    run_jobs(app, cancel, jobs, true, label).map(|_| ()).map_err(io_to_string)
+}
+
+#[tauri::command]
+async fn undo_move(app: AppHandle, state: State<'_, TransferState>, pairs: Vec<Pair>) -> Result<(), String> {
+    move_back(&app, &state.cancel, pairs)
+}
+
+#[tauri::command]
+fn cancel_transfer(state: State<'_, TransferState>) {
+    state.cancel.store(true, Ordering::Relaxed);
+}
+
+// ---------- Thumbnails (Quick Look) ----------
+
+/// A Quick Look thumbnail as a PNG data URL, or null when there isn't one.
+#[tauri::command]
+async fn thumbnail(path: String, size: u32) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        use base64::Engine;
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (&path, size, SystemTime::now()).hash(&mut h);
+        let dir = std::env::temp_dir().join("pane-thumbs").join(format!("{:x}", h.finish()));
+        fs::create_dir_all(&dir).ok()?;
+        let ok = std::process::Command::new("/usr/bin/qlmanage")
+            .args(["-t", "-s", &size.to_string(), "-o"])
+            .arg(&dir)
+            .arg(&path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        let name = format!("{}.png", Path::new(&path).file_name()?.to_string_lossy());
+        let bytes = if ok { fs::read(dir.join(name)).ok() } else { None };
+        let _ = fs::remove_dir_all(&dir);
+        return bytes.map(|b| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b)));
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (path, size);
+        None
+    }
+}
+
+#[tauri::command]
+async fn trash_items(paths: Vec<String>) -> Result<(), String> {
+    trash::delete_all(&paths).map_err(err)
+}
+
+#[tauri::command]
+fn rename_item(path: String, new_name: String) -> Result<String, String> {
+    let name = new_name.trim();
+    if name.is_empty() {
+        return Err("You must type a file name.".into());
+    }
+    if name.contains('/') || (cfg!(windows) && name.contains(['\\', ':', '*', '?', '"', '<', '>', '|'])) {
+        return Err("A file name can't contain any of the following characters: \\ / : * ? \" < > |".into());
+    }
+    let src = PathBuf::from(&path);
+    let target = src.with_file_name(name);
+    if target == src {
+        return Ok(path);
+    }
+    // allow case-only renames
+    let same_ignoring_case = target.to_string_lossy().to_lowercase() == path.to_lowercase();
+    if target.exists() && !same_ignoring_case {
+        return Err(format!("There is already a file with the name \"{name}\"."));
+    }
+    fs::rename(&src, &target).map_err(err)?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn create_folder(dir: String) -> Result<String, String> {
+    let p = numbered_name(Path::new(&dir), "New folder", "");
+    fs::create_dir(&p).map_err(err)?;
+    Ok(p.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn create_text_file(dir: String) -> Result<String, String> {
+    let p = numbered_name(Path::new(&dir), "New Text Document", ".txt");
+    fs::write(&p, b"").map_err(err)?;
+    Ok(p.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn properties(path: String) -> Result<Properties, String> {
+    let p = PathBuf::from(&path);
+    let meta = fs::metadata(&p).map_err(err)?;
+    let (mut files, mut folders) = (0, 0);
+    let size = if meta.is_dir() {
+        walk_size(&p, &mut files, &mut folders)
+    } else {
+        meta.len()
+    };
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.clone());
+    Ok(Properties {
+        hidden: is_hidden(&name),
+        name,
+        path,
+        is_dir: meta.is_dir(),
+        size,
+        files,
+        folders,
+        created: ms(meta.created()),
+        modified: ms(meta.modified()),
+        accessed: ms(meta.accessed()),
+        readonly: meta.permissions().readonly(),
+    })
+}
+
+// ---------- Open with ----------
+
+#[derive(Serialize, Clone)]
+pub struct AppInfo {
+    name: String,
+    path: String,
+    is_default: bool,
+}
+
+fn app_name(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string_lossy().to_string())
+}
+
+/// Every installed app, for the "Choose another app" window.
+#[tauri::command]
+async fn all_apps() -> Vec<AppInfo> {
+    let mut dirs_to_scan: Vec<PathBuf> = vec![
+        "/Applications".into(),
+        "/Applications/Utilities".into(),
+        "/System/Applications".into(),
+        "/System/Applications/Utilities".into(),
+    ];
+    if let Some(home) = dirs::home_dir() {
+        dirs_to_scan.push(home.join("Applications"));
+    }
+    let mut apps: Vec<AppInfo> = Vec::new();
+    for dir in dirs_to_scan {
+        if let Ok(rd) = fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().map(|x| x == "app").unwrap_or(false) {
+                    apps.push(AppInfo { name: app_name(&p), path: p.to_string_lossy().to_string(), is_default: false });
+                }
+            }
+        }
+    }
+    apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    apps.dedup_by(|a, b| a.name == b.name);
+    apps
+}
+
+/// JavaScript for Automation run through macOS's built-in `osascript`.
+/// It uses NSWorkspace to find the apps that can open a file.
+#[cfg(target_os = "macos")]
+const JXA_APPS_FOR: &str = r#"
+ObjC.import('AppKit');
+function run(argv) {
+  var ws = $.NSWorkspace.sharedWorkspace;
+  var url = $.NSURL.fileURLWithPath(argv[0]);
+  var def = ws.URLForApplicationToOpenURL(url);
+  var defPath = (def && !def.isNil()) ? def.path.js : '';
+  var list = ws.URLsForApplicationsToOpenURL(url);
+  var out = [];
+  for (var i = 0; i < list.count; i++) {
+    var p = list.objectAtIndex(i).path.js;
+    if (out.indexOf(p) < 0) out.push(p);
+  }
+  if (defPath && out.indexOf(defPath) < 0) out.unshift(defPath);
+  return JSON.stringify({ def: defPath, apps: out });
+}
+"#;
+
+/// Draws each file's macOS icon into a 64x64 PNG and returns them as base64.
+#[cfg(target_os = "macos")]
+const JXA_ICONS: &str = r#"
+ObjC.import('AppKit');
+function pngFromRep(rep) {
+  var png = rep.representationUsingTypeProperties(4, $.NSDictionary.dictionary);
+  return (png && !png.isNil()) ? png.base64EncodedStringWithOptions(0).js : null;
+}
+// Method 1: draw into an exact 64x64 bitmap.
+function drawBitmap(img, S) {
+  var rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
+    null, S, S, 8, 4, true, false, 'NSDeviceRGBColorSpace', 0, 0);
+  var ctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);
+  $.NSGraphicsContext.saveGraphicsState;
+  $.NSGraphicsContext.setCurrentContext(ctx);
+  img.drawInRectFromRectOperationFraction($.NSMakeRect(0, 0, S, S), $.NSMakeRect(0, 0, 0, 0), 2, 1.0);
+  ctx.flushGraphics;
+  $.NSGraphicsContext.restoreGraphicsState;
+  return pngFromRep(rep);
+}
+// Method 2: draw into a small NSImage and convert it.
+function drawImage(img, S) {
+  var small = $.NSImage.alloc.initWithSize($.NSMakeSize(S, S));
+  small.lockFocus;
+  img.drawInRectFromRectOperationFraction($.NSMakeRect(0, 0, S, S), $.NSMakeRect(0, 0, 0, 0), 2, 1.0);
+  small.unlockFocus;
+  return pngFromRep($.NSBitmapImageRep.imageRepWithData(small.TIFFRepresentation));
+}
+function run(argv) {
+  var ws = $.NSWorkspace.sharedWorkspace;
+  var out = {};
+  for (var i = 0; i < argv.length; i++) {
+    var img = ws.iconForFile(argv[i]);
+    var b64 = null;
+    try { b64 = drawBitmap(img, 64); } catch (e) {}
+    if (!b64) { try { b64 = drawImage(img, 32); } catch (e) {} }
+    if (b64) out[argv[i]] = b64;
+  }
+  return JSON.stringify(out);
+}
+"#;
+
+#[cfg(target_os = "macos")]
+fn run_jxa(script: &str, args: &[String]) -> Option<serde_json::Value> {
+    let out = std::process::Command::new("/usr/bin/osascript")
+        .args(["-l", "JavaScript", "-e", script])
+        .args(args)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        eprintln!("osascript failed: {}", String::from_utf8_lossy(&out.stderr));
+        return None;
+    }
+    serde_json::from_slice(&out.stdout).ok()
+}
+
+/// Apps macOS recommends for this file; the default app comes first.
+#[tauri::command]
+async fn apps_for_file(path: String) -> Vec<AppInfo> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(v) = run_jxa(JXA_APPS_FOR, &[path]) {
+            let def = v["def"].as_str().unwrap_or("").to_string();
+            let mut apps: Vec<AppInfo> = v["apps"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|p| p.as_str())
+                        .map(|p| AppInfo { name: app_name(Path::new(p)), path: p.to_string(), is_default: p == def })
+                        .collect()
+                })
+                .unwrap_or_default();
+            // default first, then alphabetical; skip duplicate copies of the same app
+            apps.sort_by(|a, b| b.is_default.cmp(&a.is_default).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+            apps.dedup_by(|a, b| a.name == b.name);
+            return apps;
+        }
+    }
+    let _ = path;
+    Vec::new()
+}
+
+/// App icons as PNG data URLs, keyed by path. Empty on other systems.
+#[tauri::command]
+async fn file_icons(paths: Vec<String>) -> std::collections::HashMap<String, String> {
+    #[allow(unused_mut)]
+    let mut map = std::collections::HashMap::new();
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(serde_json::Value::Object(obj)) = run_jxa(JXA_ICONS, &paths) {
+            for (k, v) in obj {
+                if let Some(b64) = v.as_str() {
+                    map.insert(k, format!("data:image/png;base64,{b64}"));
+                }
+            }
+        }
+    }
+    let _ = paths;
+    map
+}
+
+#[tauri::command]
+fn open_with(paths: Vec<String>, app: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg("-a")
+            .arg(&app)
+            .args(&paths)
+            .spawn()
+            .map_err(err)?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::process::Command::new(&app).args(&paths).spawn().map_err(err)?;
+    }
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(TransferState::default())
+        .invoke_handler(tauri::generate_handler![
+            home_dir,
+            locations,
+            list_dir,
+            parent_dir,
+            path_exists,
+            open_path,
+            copy_items,
+            move_items,
+            trash_items,
+            rename_item,
+            create_folder,
+            create_text_file,
+            properties,
+            all_apps,
+            apps_for_file,
+            file_icons,
+            open_with,
+            cancel_transfer,
+            undo_move,
+            thumbnail
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Pane");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pane-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn copy_move_and_cancel() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let cancel = AtomicBool::new(false);
+        let root = tmp("t");
+        let src = root.join("src");
+        let dst = root.join("dst");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        let big: Vec<u8> = (0..(9 << 20)).map(|i| (i % 251) as u8).collect();
+        fs::write(src.join("big.bin"), &big).unwrap();
+        fs::write(src.join("sub/a.txt"), b"hello").unwrap();
+
+        // chunked copy path (as across drives)
+        let mut pr = Prog { app: &handle, cancel: &cancel, last: Instant::now(), p: Progress {
+            op: "copy".into(), dest: String::new(), done_bytes: 0, total_bytes: 0, done_files: 0,
+            total_files: 0, current: String::new(), finished: false } };
+        copy_file(&src.join("big.bin"), &dst.join("big-chunked.bin"), &mut pr, false).unwrap();
+        assert_eq!(fs::read(dst.join("big-chunked.bin")).unwrap(), big);
+        assert_eq!(pr.p.done_bytes, big.len() as u64);
+
+        // cancelled chunked copy leaves nothing behind
+        cancel.store(true, Ordering::Relaxed);
+        let e = copy_file(&src.join("big.bin"), &dst.join("cancelled.bin"), &mut pr, false).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::Interrupted);
+        assert!(!dst.join("cancelled.bin").exists());
+
+        // copying a folder, twice -> "src - Copy"
+        let s = src.to_string_lossy().to_string();
+        let d = dst.to_string_lossy().to_string();
+        transfer(&handle, &cancel, vec![s.clone()], d.clone(), false).unwrap();
+        let second = transfer(&handle, &cancel, vec![s.clone()], d.clone(), false).unwrap();
+        assert_eq!(second[0].1, dst.join("src - Copy").to_string_lossy());
+        assert_eq!(fs::read(dst.join("src/sub/a.txt")).unwrap(), b"hello");
+        assert!(dst.join("src - Copy/big.bin").exists());
+
+        // moving into own subfolder is refused; moving elsewhere works
+        assert!(transfer(&handle, &cancel, vec![s.clone()], src.join("sub").to_string_lossy().to_string(), true).is_err());
+        let moved = transfer(&handle, &cancel, vec![src.join("sub/a.txt").to_string_lossy().to_string()], d.clone(), true).unwrap();
+        assert!(!src.join("sub/a.txt").exists());
+        assert!(dst.join("a.txt").exists());
+        assert_eq!(moved[0].1, dst.join("a.txt").to_string_lossy());
+
+        // undo puts it back exactly where it was
+        move_back(&handle, &cancel, moved).unwrap();
+        assert!(src.join("sub/a.txt").exists());
+        assert!(!dst.join("a.txt").exists());
+
+        // a copy reports where each copy went
+        let copied = transfer(&handle, &cancel, vec![src.join("sub/a.txt").to_string_lossy().to_string()], d.clone(), false).unwrap();
+        assert_eq!(copied[0].1, dst.join("a.txt").to_string_lossy());
+        let _ = fs::remove_dir_all(&root);
+    }
+}
