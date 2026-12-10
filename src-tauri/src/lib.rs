@@ -9,6 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Runtime, State};
 
+#[cfg(target_os = "macos")]
+mod drag_out;
+
 // ---------- Types sent to the UI ----------
 
 #[derive(Serialize, Clone)]
@@ -28,7 +31,7 @@ pub struct Entry {
 pub struct Location {
     name: String,
     path: String,
-    kind: String, // "home" | "desktop" | "downloads" | "documents" | "pictures" | "music" | "videos" | "drive"
+    kind: String, // "home" | "desktop" | "downloads" | "documents" | "pictures" | "music" | "videos" | "applications" | "drive"
 }
 
 #[derive(Serialize)]
@@ -180,6 +183,8 @@ fn locations() -> Vec<Location> {
     push("Pictures", dirs::picture_dir(), "pictures");
     push("Music", dirs::audio_dir(), "music");
     push("Videos", dirs::video_dir(), "videos");
+    #[cfg(target_os = "macos")]
+    push("Applications", Some(PathBuf::from("/Applications")), "applications");
 
     // Drives ("This PC")
     #[cfg(target_os = "macos")]
@@ -1010,9 +1015,15 @@ function run(argv) {
   var ws = $.NSWorkspace.sharedWorkspace;
   var out = {};
   for (var i = 0; i < argv.length; i++) {
-    var img = ws.iconForFile(argv[i]);
+    var p = argv[i];
+    // For documents, only use the system icon when an app opens them; otherwise Pane keeps its own icon.
+    if (!/\.app\/?$/i.test(p)) {
+      var app = ws.URLForApplicationToOpenURL($.NSURL.fileURLWithPath(p));
+      if (!app || app.isNil()) continue;
+    }
+    var img = ws.iconForFile(p);
     var b64 = null;
-    try { b64 = drawBitmap(img, 64); } catch (e) {}
+    try { b64 = drawBitmap(img, 128); } catch (e) {}
     if (!b64) { try { b64 = drawImage(img, 32); } catch (e) {} }
     if (b64) out[argv[i]] = b64;
   }
@@ -1097,6 +1108,33 @@ fn open_with(paths: Vec<String>, app: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Hands dragged files to the system so they can be dropped into Finder or other apps.
+/// Emits "drag-out-ended" with `true` if something accepted the drop.
+#[tauri::command]
+async fn start_drag_out(app: AppHandle, window: tauri::WebviewWindow, paths: Vec<String>, icon: String, move_files: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let ns_window = window.ns_window().map_err(err)? as usize;
+        let handle = app.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.run_on_main_thread(move || {
+            let on_end = Box::new(move |dropped: bool| {
+                let _ = handle.emit("drag-out-ended", dropped);
+            });
+            // SAFETY: the pointer comes from Tauri's live main window, used on the main thread.
+            let r = unsafe { drag_out::start(ns_window as *mut std::ffi::c_void, &paths, &icon, move_files, on_end) };
+            let _ = tx.send(r);
+        })
+        .map_err(err)?;
+        rx.recv().map_err(err)?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, window, paths, icon, move_files);
+        Err("Dragging files out of Pane only works on macOS for now.".into())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1126,7 +1164,8 @@ pub fn run() {
             volumes,
             eject_volume,
             search_cancel,
-            thumbnail
+            thumbnail,
+            start_drag_out
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pane");

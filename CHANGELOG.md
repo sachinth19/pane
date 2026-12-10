@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Drag files out of Pane** into Finder, the Desktop, Mail, browsers and other apps. Files are copied; hold Cmd to move them instead
+- **Applications** in the sidebar under This PC: drag a downloaded app onto it to install it. If the app is already there, Pane asks before replacing it and puts the old version in the Trash
+- **Home** now sits under This PC in the sidebar and under Devices and drives on the This PC page
+- **Real Mac icons**: apps show their own icon, and documents show the icon of the app that opens them (Word for .docx, Preview for .pdf, and so on). Folders keep the Windows-style yellow folder
+- Dragging to a different drive copies instead of moving, like Finder (hold Cmd to move anyway)
+
 ## 0.3.0
 
 - New **This PC** page, where Pane now opens: your main folders, and every drive with a usage bar and "free of" space, like Windows (the bar turns red when a drive is over 90% full)

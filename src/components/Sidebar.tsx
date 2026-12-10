@@ -25,13 +25,15 @@ interface Props {
 
 interface Ctx { x: number; y: number; path: string; favorite: boolean; volume?: Volume }
 
-/** Navigation pane: Quick access, This PC (drives) and the user's Favourites. */
+/** Navigation pane: Quick access, This PC (Home, Applications, drives) and the user's Favourites. */
 export function Sidebar(p: Props) {
   const [quickOpen, setQuickOpen] = useState(true);
   const [pcOpen, setPcOpen] = useState(true);
   const [favOpen, setFavOpen] = useState(true);
   const [ctx, setCtx] = useState<Ctx | null>(null);
-  const quick = p.locations.filter((l) => l.kind !== "drive");
+  // Home and Applications sit under This PC, next to the drives.
+  const quick = p.locations.filter((l) => l.kind !== "drive" && l.kind !== "home" && l.kind !== "applications");
+  const pcPlaces = ["home", "applications"].flatMap((k) => p.locations.filter((l) => l.kind === k));
   const item = (key: string, path: string, label: string, icon: React.ReactNode, favorite = false, volume?: Volume) => (
     <button
       key={key}
@@ -86,6 +88,7 @@ export function Sidebar(p: Props) {
       <div className="nav-sep" />
 
       {group(pcOpen, () => setPcOpen(!pcOpen), <Laptop20Regular style={{ color: "#0067C0" }} />, "This PC", { path: THIS_PC })}
+      {pcOpen && pcPlaces.map((l) => item(l.kind + l.path, l.path, l.name, <LocationIcon kind={l.kind} />))}
       {pcOpen && p.volumes.map((v) => item("drive" + v.path, v.path, v.name, <DriveIcon kind={v.kind} />, false, v))}
 
       <div className="nav-sep" />

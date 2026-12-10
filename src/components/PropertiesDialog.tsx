@@ -23,7 +23,7 @@ export function PropertiesDialog({ props, onClose }: Props) {
             ) : (
               <div className="props">
                 <div className="props-head">
-                  <FileIcon isDir={props.is_dir} ext={props.name.split(".").pop()?.toLowerCase() ?? ""} size={40} />
+                  <FileIcon isDir={props.is_dir} ext={props.name.includes(".") ? props.name.split(".").pop()!.toLowerCase() : ""} size={40} path={props.path} />
                   <span className="props-name">{props.name}</span>
                 </div>
                 <hr />

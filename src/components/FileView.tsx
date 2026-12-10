@@ -159,7 +159,7 @@ export function FileView(p: Props) {
             onDoubleClick={() => p.onOpen(e)}
             onContextMenu={(ev) => p.onContextMenu(ev, e)}
           >
-            <div className="cell name-cell"><FileIcon isDir={e.is_dir} ext={e.extension} size={18} />{name(e)}</div>
+            <div className="cell name-cell"><FileIcon isDir={e.is_dir} ext={e.extension} size={18} path={e.path} />{name(e)}</div>
             {p.searchRoot != null && <div className="cell muted" title={e.path}>{relativeFolder(e.path, p.searchRoot)}</div>}
             <div className="cell muted">{dateTime(e.modified)}</div>
             <div className="cell muted">{typeLabel(e.is_dir, e.extension)}</div>

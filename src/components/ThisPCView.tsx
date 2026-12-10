@@ -7,10 +7,11 @@ import {
 } from "@fluentui/react-icons";
 import type { Location, Volume } from "../api";
 import { DriveIcon, LocationIconLarge } from "../fileIcons";
-import { sizeDrive } from "../format";
+import { baseName, sizeDrive } from "../format";
 
 interface Props {
   folders: Location[];
+  home?: Location;
   volumes: Volume[];
   favorites: string[];
   onOpen: (path: string) => void;
@@ -70,6 +71,19 @@ export function ThisPCView(p: Props) {
     );
   };
 
+  const homeTile = (h: Location) => {
+    const c = common(h.path);
+    return (
+      <div key={h.path} {...c} className={"pc-drive" + c.className}>
+        <LocationIconLarge kind="home" size={44} />
+        <div className="pc-drive-info">
+          <div className="pc-drive-name">Home</div>
+          <div className="pc-drive-free">{baseName(h.path)}</div>
+        </div>
+      </div>
+    );
+  };
+
   const target: PositioningVirtualElement | undefined = ctx ? {
     getBoundingClientRect: () => ({ x: ctx.x, y: ctx.y, top: ctx.y, left: ctx.x, bottom: ctx.y, right: ctx.x, width: 0, height: 0 }),
   } : undefined;
@@ -89,7 +103,7 @@ export function ThisPCView(p: Props) {
           })}
         </div>
       ))}
-      {section("drives", "Devices and drives", local.length, <div className="pc-grid">{local.map(drive)}</div>)}
+      {section("drives", "Devices and drives", local.length + (p.home ? 1 : 0), <div className="pc-grid">{p.home && homeTile(p.home)}{local.map(drive)}</div>)}
       {network.length > 0 && section("network", "Network locations", network.length, <div className="pc-grid">{network.map(drive)}</div>)}
 
       {ctx && (
