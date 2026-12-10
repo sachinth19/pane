@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronUp12Regular, ChevronDown12Regular } from "@fluentui/react-icons";
 import type { Entry } from "../api";
 import type { SortKey, ViewMode } from "../types";
+import { VIEW_ORDER } from "../types";
 import { FileIcon } from "../fileIcons";
 import { Thumb } from "./Thumb";
-import { dateTime, sizeKB, typeLabel } from "../format";
+import { dateTime, sizeHuman, sizeKB, typeLabel } from "../format";
 
 interface Props {
   entries: Entry[];
@@ -22,9 +23,17 @@ interface Props {
   onItemMouseDown: (e: React.MouseEvent, index: number) => void;
   onOpen: (entry: Entry) => void;
   onBackgroundClick: () => void;
+  /** Drag-to-select (the blue box) changed the selection. */
+  onMarqueeSelect: (paths: Set<string>) => void;
+  /** Cmd/Ctrl + scroll wheel (or pinch) changes the view size, like Windows. */
+  onView: (v: ViewMode) => void;
   onContextMenu: (e: React.MouseEvent, entry: Entry | null) => void;
   onRenameCommit: (entry: Entry, newName: string) => void;
   onRenameCancel: () => void;
+  /** Total sizes of folders, worked out in the background (Details view). */
+  dirSizes?: Map<string, number>;
+  /** Narrow version for split view: no Type column. */
+  compact?: boolean;
 }
 
 const COLS: { key: SortKey; label: string; width: number; align?: "right"; searchOnly?: boolean }[] = [
@@ -34,6 +43,13 @@ const COLS: { key: SortKey; label: string; width: number; align?: "right"; searc
   { key: "type", label: "Type", width: 150 },
   { key: "size", label: "Size", width: 90, align: "right" },
 ];
+
+/** Picture box and icon size for each icon view, in pixels. */
+const TILE: Record<"xl" | "large" | "medium", { box: number; icon: number }> = {
+  xl: { box: 196, icon: 128 },
+  large: { box: 88, icon: 72 },
+  medium: { box: 48, icon: 40 },
+};
 
 /** "folder1/x1" for a result inside the search root. */
 export function relativeFolder(path: string, root: string): string {
@@ -77,10 +93,17 @@ function RenameBox({ entry, onCommit, onCancel }: { entry: Entry; onCommit: (n: 
   );
 }
 
+interface Box { x: number; y: number; w: number; h: number }
+
 export function FileView(p: Props) {
   const [allWidths, setAllWidths] = useState<Record<string, number>>(() => Object.fromEntries(COLS.map((c) => [c.key, c.width])));
-  const cols = COLS.filter((c) => !c.searchOnly || p.searchRoot != null);
+  const cols = COLS.filter((c) => (!c.searchOnly || p.searchRoot != null) && !(p.compact && c.key === "type"));
   const widths = cols.map((c) => allWidths[c.key]);
+  /** The element that scrolls: the drag-select box is drawn inside it. */
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState<Box | null>(null);
+  const live = useRef(p);
+  live.current = p;
 
   const startResize = (i: number, e: React.MouseEvent) => {
     e.preventDefault();
@@ -93,6 +116,86 @@ export function FileView(p: Props) {
     window.addEventListener("mouseup", up);
   };
 
+  // ---------- drag to select ----------
+  /** Press on empty space and drag: everything the blue box touches is selected. Cmd/Ctrl toggles, Shift adds. */
+  const startMarquee = (e: React.MouseEvent) => {
+    const el = scrollRef.current;
+    if (!el || e.button !== 0) return;
+    e.preventDefault();
+    const toggle = e.metaKey || e.ctrlKey, add = e.shiftKey;
+    const base = toggle || add ? new Set(live.current.selected) : new Set<string>();
+    if (!toggle && !add) live.current.onBackgroundClick();
+    const maxW = el.scrollWidth, maxH = el.scrollHeight;
+    const toContent = (cx: number, cy: number) => {
+      const r = el.getBoundingClientRect();
+      return {
+        x: Math.max(0, Math.min(maxW - 1, cx - r.left + el.scrollLeft)),
+        y: Math.max(0, Math.min(maxH - 1, cy - r.top + el.scrollTop)),
+      };
+    };
+    const start = toContent(e.clientX, e.clientY);
+    let pointer = { x: e.clientX, y: e.clientY };
+    let active = false;
+    let lastKey = "";
+
+    const update = () => {
+      const cur = toContent(pointer.x, pointer.y);
+      const b = { x: Math.min(start.x, cur.x), y: Math.min(start.y, cur.y), w: Math.abs(cur.x - start.x), h: Math.abs(cur.y - start.y) };
+      if (!active && b.w < 5 && b.h < 5) return;
+      active = true;
+      setBox(b);
+      const r = el.getBoundingClientRect();
+      const next = new Set(base);
+      el.querySelectorAll<HTMLElement>("[data-path]").forEach((it) => {
+        const ir = it.getBoundingClientRect();
+        const ix = ir.left - r.left + el.scrollLeft, iy = ir.top - r.top + el.scrollTop;
+        if (ix < b.x + b.w && ix + ir.width > b.x && iy < b.y + b.h && iy + ir.height > b.y) {
+          const path = it.dataset.path!;
+          if (toggle && base.has(path)) next.delete(path); else next.add(path);
+        }
+      });
+      const key = [...next].sort().join("\n");
+      if (key !== lastKey) { lastKey = key; live.current.onMarqueeSelect(next); }
+    };
+
+    // Scroll when the pointer is held near or past the top / bottom (or left / right in List view).
+    const timer = window.setInterval(() => {
+      const r = el.getBoundingClientRect();
+      const edge = 24;
+      const dy = pointer.y < r.top + edge ? -Math.min(40, r.top + edge - pointer.y) : pointer.y > r.bottom - edge ? Math.min(40, pointer.y - (r.bottom - edge)) : 0;
+      const dx = pointer.x < r.left + edge ? -Math.min(40, r.left + edge - pointer.x) : pointer.x > r.right - edge ? Math.min(40, pointer.x - (r.right - edge)) : 0;
+      if (active && (dy || dx)) { el.scrollTop += dy; el.scrollLeft += dx; update(); }
+    }, 30);
+    const move = (ev: MouseEvent) => { pointer = { x: ev.clientX, y: ev.clientY }; update(); };
+    const up = () => {
+      window.clearInterval(timer);
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      setBox(null);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
+  // ---------- Cmd/Ctrl + wheel, or trackpad pinch: bigger / smaller icons ----------
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    let acc = 0;
+    const onWheel = (ev: WheelEvent) => {
+      if (!ev.ctrlKey && !ev.metaKey) return;
+      ev.preventDefault();
+      acc += ev.deltaY;
+      if (Math.abs(acc) < 40) return;
+      const i = VIEW_ORDER.indexOf(live.current.view);
+      const next = VIEW_ORDER[Math.max(0, Math.min(VIEW_ORDER.length - 1, i + (acc > 0 ? 1 : -1)))];
+      acc = 0;
+      if (next !== live.current.view) live.current.onView(next);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [p.view]);
+
   const grid = widths.map((w) => `${w}px`).join(" ") + " 1fr";
 
   const name = (e: Entry) =>
@@ -104,38 +207,39 @@ export function FileView(p: Props) {
     (p.selected.has(e.path) ? " selected" : "") + (p.cutPaths.has(e.path) || e.hidden ? " dim" : "");
 
   const dropAttr = (e: Entry) => (e.is_dir && e.extension !== "app" ? { "data-drop": e.path } : {});
+  const item = (e: Entry, i: number) => ({
+    "data-path": e.path,
+    ...dropAttr(e),
+    onMouseDown: (ev: React.MouseEvent) => p.onItemMouseDown(ev, i),
+    onDoubleClick: () => p.onOpen(e),
+    onContextMenu: (ev: React.MouseEvent) => p.onContextMenu(ev, e),
+  });
   const background = {
     "data-drop": p.currentPath,
-    onMouseDown: (e: React.MouseEvent) => { if (e.target === e.currentTarget && e.button === 0) p.onBackgroundClick(); },
+    onMouseDown: (e: React.MouseEvent) => { if (e.target === e.currentTarget && e.button === 0) startMarquee(e); },
     onContextMenu: (e: React.MouseEvent) => { if (e.target === e.currentTarget) p.onContextMenu(e, null); },
   };
-
+  const marquee = box && <div className="marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />;
   const empty = p.entries.length === 0 && <div className="empty">{p.emptyText}</div>;
 
-  if (p.view === "icons") {
+  if (p.view !== "details") {
+    const big = p.view === "xl" || p.view === "large" || p.view === "medium" ? TILE[p.view] : null;
     return (
-      <div className="file-area icons-view" {...background}>
+      <div ref={scrollRef} className={`file-area tiles-view view-${p.view}`} {...background}>
         {p.entries.map((e, i) => (
-          <div
-            key={e.path}
-            {...dropAttr(e)}
-            className={"tile" + itemClass(e)}
-            onMouseDown={(ev) => p.onItemMouseDown(ev, i)}
-            onDoubleClick={() => p.onOpen(e)}
-            onContextMenu={(ev) => p.onContextMenu(ev, e)}
-            title={e.name}
-          >
-            <Thumb entry={e} size={72} iconSize={56} />
+          <div key={e.path} {...item(e, i)} className={(big ? "tile" : "line") + itemClass(e)} title={e.name}>
+            {big ? <Thumb entry={e} size={big.box} iconSize={big.icon} /> : <FileIcon isDir={e.is_dir} ext={e.extension} size={16} path={e.path} />}
             {name(e)}
           </div>
         ))}
         {empty}
+        {marquee}
       </div>
     );
   }
 
   return (
-    <div className="file-area details-view" {...background}>
+    <div className="file-area details-view" data-drop={p.currentPath} onContextMenu={background.onContextMenu}>
       <div className="details-header" style={{ gridTemplateColumns: grid }}>
         {cols.map((c, i) => (
           <div key={c.key} className={"col-head" + (c.align === "right" ? " right" : "")} onClick={() => p.onSort(c.key)}>
@@ -148,26 +252,20 @@ export function FileView(p: Props) {
         ))}
         <div />
       </div>
-      <div className="details-body" {...background}>
+      <div ref={scrollRef} className="details-body" {...background}>
         {p.entries.map((e, i) => (
-          <div
-            key={e.path}
-            {...dropAttr(e)}
-            className={"row" + itemClass(e)}
-            style={{ gridTemplateColumns: grid }}
-            onMouseDown={(ev) => p.onItemMouseDown(ev, i)}
-            onDoubleClick={() => p.onOpen(e)}
-            onContextMenu={(ev) => p.onContextMenu(ev, e)}
-          >
+          <div key={e.path} {...item(e, i)} className={"row" + itemClass(e)} style={{ gridTemplateColumns: grid }}>
             <div className="cell name-cell"><FileIcon isDir={e.is_dir} ext={e.extension} size={18} path={e.path} />{name(e)}</div>
             {p.searchRoot != null && <div className="cell muted" title={e.path}>{relativeFolder(e.path, p.searchRoot)}</div>}
             <div className="cell muted">{dateTime(e.modified)}</div>
-            <div className="cell muted">{typeLabel(e.is_dir, e.extension)}</div>
-            <div className="cell muted right">{e.is_dir ? "" : sizeKB(e.size)}</div>
-            <div />
+            {!p.compact && <div className="cell muted">{typeLabel(e.is_dir, e.extension)}</div>}
+            <div className="cell muted right">{e.is_dir ? (p.dirSizes?.has(e.path) ? sizeHuman(p.dirSizes.get(e.path)!) : "") : sizeKB(e.size)}</div>
+            {/* The empty space right of the columns starts a drag-select, like Windows. */}
+            <div className="row-rest" onMouseDown={(ev) => { ev.stopPropagation(); if (ev.button === 0) startMarquee(ev); }} />
           </div>
         ))}
         {empty}
+        {marquee}
       </div>
     </div>
   );

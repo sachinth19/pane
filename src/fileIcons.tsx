@@ -62,7 +62,7 @@ export function FileIcon({ isDir, ext, size = 20, path }: { isDir: boolean; ext:
     else { setSrc(null); getTypeIcon(path, isDir, ext).then((v) => { if (alive) setSrc(v); }); }
     return () => { alive = false; };
   }, [path, isDir, ext]);
-  if (src) return <img src={src} width={size} height={size} alt="" draggable={false} style={{ flexShrink: 0, objectFit: "contain" }} />;
+  if (src) return <img className="sys-icon" src={src} width={size} height={size} alt="" draggable={false} style={{ width: size, height: size, flexShrink: 0, objectFit: "contain" }} />;
   const [Icon, color] = isDir && ext !== "app" ? FOLDER : BY_EXT[ext] ?? [Document20Regular, "#6B7280"];
   return <Icon style={{ color, fontSize: size, width: size, height: size, flexShrink: 0 }} />;
 }

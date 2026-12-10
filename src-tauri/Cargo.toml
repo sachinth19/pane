@@ -1,6 +1,6 @@
 [package]
 name = "pane"
-version = "0.4.0"
+version = "0.5.0"
 description = "A Windows 11 style file manager for macOS"
 authors = ["sachinth19"]
 license = "MIT"
@@ -23,6 +23,8 @@ open = "5"
 dirs = "6"
 base64 = "0.22"
 libc = "0.2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 
 # Dragging files out of Pane into other apps (src/drag_out.rs).
 [target.'cfg(target_os = "macos")'.dependencies]

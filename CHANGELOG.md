@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.0
+
+**Things Finder doesn't do**
+- **Split view**: two folders side by side (Split button or Ctrl+\); drag between them to copy or move
+- **Folder sizes** in Details view, worked out in the background (sortable by size)
+- **Clear choices when names clash**: Replace, Replace if newer, Skip, Keep both, or decide item by item with sizes and dates. Folders with the same name are combined instead of wiped out; apps are replaced as a whole
+- **Copy queue**: copies and moves wait their turn, can be paused and resumed, and one failed file no longer stops the rest
+- **New ▸** Word document, Excel worksheet, PowerPoint presentation, text, Markdown and rich text files
+- **Open in Terminal**, iTerm or VS Code from the right-click menu
+- **Extract** .zip, .rar, .7z and .tar files (asks for the password if there is one), and **Compress to ZIP** with an optional password
+- **Batch rename** with a live preview: replace text (with patterns), add text, number, or change case. Undo works too
+- **Reopen your tabs** when Pane starts, and **reopen closed tabs** with Ctrl+Shift+T
+- **Folder tree** in the sidebar: click the small arrow to see subfolders without leaving the folder you're in
+- **Find duplicate files** and **What's taking up space** (⋯ menu)
+- **.DS_Store control**: stop Finder making .DS_Store files on network and USB drives (Options), and **Remove Mac clutter files** from a drive (right-click it)
+- **Text and code previews** with syntax colours in the Details pane
+
+**Views and selection**
+- **Extra large, Large, Medium and Small icons, List and Details** views; Cmd + scroll (or pinch) changes the size
+- One view for every folder, or remember a view per folder (Options)
+- **Drag to select**: press on an empty spot and drag a box over files. Cmd toggles, Shift adds
+- Fixed icons looking cropped in Large icons view
+
+**Updates**
+- **Automatic updates** from GitHub Releases: Pane downloads new versions in the background and offers to restart (can be turned off in Options; ⋯ → Check for updates)
+
 ## 0.4.0
 
 - **Drag files out of Pane** into Finder, the Desktop, Mail, browsers and other apps. Files are copied; hold Cmd to move them instead

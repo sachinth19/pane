@@ -39,6 +39,25 @@ whether Pane may access it — click **Allow**. To allow everything at once, add
 
 ## Features
 
+### Things Finder doesn't do
+
+- **Split view**: two folders side by side; drag between them
+- **Folder sizes** in Details view, sortable
+- **Clear conflict choices**: Replace, Replace if newer, Skip, Keep both, or item by item; same-name folders are combined, never wiped
+- **Copy queue** with pause and resume; one failed file doesn't stop the rest
+- **New ▸** Word, Excel, PowerPoint, text, Markdown and rich text files
+- **Open in Terminal**, iTerm or VS Code
+- **Extract** .zip, .rar, .7z and .tar files; **Compress to ZIP** with an optional password
+- **Batch rename** with a live preview
+- **Reopen tabs** at launch and **reopen closed tabs** (Ctrl+Shift+T)
+- **Folder tree** in the sidebar
+- **Find duplicate files** and **What's taking up space**
+- **Stop .DS_Store files** on network and USB drives, and remove them from a drive
+- **Text and code previews** with syntax colours
+- **Automatic updates**
+
+### Everything else
+
 - Windows 11 window: tabs in the title bar, minimise / maximise / close on the right
 - Back, Forward, Up and Refresh; clickable breadcrumb address bar (click the empty part to type a path)
 - Search the current folder and all its subfolders (wildcards like `*.dta` work); right-click a result → Open file location
@@ -51,7 +70,7 @@ whether Pane may access it — click **Allow**. To allow everything at once, add
 - **Undo** (Cmd+Z / Ctrl+Z) for moves, copies, renames and new items
 - **Progress window** with time remaining and Cancel for large copies and moves
 - Distinct icons for disk images, archives, installers, fonts, code and more
-- Details view with sortable, resizable columns, plus a Large icons view
+- Extra large, Large, Medium and Small icons, List and Details views (Cmd + scroll to change); drag a box to select
 - Right-click menus, Properties window, status bar with item counts and sizes
 - Follows macOS light / dark mode
 - Delete moves items to the Trash, so they can be recovered
@@ -72,6 +91,9 @@ whether Pane may access it — click **Allow**. To allow everything at once, add
 | Ctrl+Shift+N | New folder |
 | Ctrl+Shift+C | Copy as path |
 | Ctrl+T / Ctrl+W | New tab / Close tab |
+| Ctrl+Shift+T | Reopen the last closed tab |
+| Ctrl+\\ | Split view on / off |
+| Cmd + scroll, or pinch | Bigger / smaller icons |
 | Ctrl+L or Alt+D | Type in the address bar |
 | Ctrl+F or Ctrl+E | Search |
 | F5 | Refresh |
@@ -89,7 +111,7 @@ You need the Xcode Command Line Tools (`xcode-select --install`), [Rust](https:/
 ```bash
 npm install
 npm run tauri dev      # run with live reload
-npm run tauri build    # make Pane.app and a .dmg in src-tauri/target/release/bundle/
+TAURI_SIGNING_PRIVATE_KEY=~/.tauri/pane.key npm run tauri build    # Pane.app and a .dmg in src-tauri/target/release/bundle/
 ```
 
 `npm run dev` opens just the interface in a browser at http://localhost:1420 with sample files — handy for design work, no Rust needed.
@@ -104,6 +126,8 @@ src/                     React front end (Fluent UI)
   styles.css             the Windows 11 look (light + dark colours at the top)
 src-tauri/
   src/lib.rs             file operations: list, open, copy, move, trash, rename, new, properties
+  src/extras.rs          folder sizes, new Office files, archives, batch rename, duplicate finder, .DS_Store
+  src/drag_out.rs        dragging files out to other apps (macOS)
   tauri.conf.json        app name, version, window and bundle settings
 .github/workflows/       release build
 ```
@@ -118,12 +142,25 @@ Releases are made automatically by GitHub Actions when changes are merged into `
 
 Merges that don't change the version don't create a release. You can also start a release by hand from **Actions → Release → Run workflow**.
 
+### Automatic updates (one-time setup)
+
+Pane updates itself from this repo's Releases. Updates are signed, so a copy of Pane only installs
+versions made with your key:
+
+1. Run `npm run setup-updater`. It makes a signing key in `~/.tauri/pane.key` (keep it safe and backed up;
+   never commit it), adds its public half to `src-tauri/tauri.conf.json`, and copies the private key to your
+   clipboard.
+2. Add it on GitHub under **Settings → Secrets and variables → Actions → New repository secret**, named
+   `TAURI_SIGNING_PRIVATE_KEY`. Releases built by GitHub are then signed and include `latest.json`.
+
+To build a release on your own Mac instead, run `npm run release-mac`. It puts the `.dmg`, `Pane.app.tar.gz`
+and `latest.json` in `release/vX.Y.Z/`; create the release with tag `vX.Y.Z` and upload all three.
+
 ## Roadmap
 
-- Ask before replacing files with the same name
-- Search inside subfolders
-- Pin folders to Quick access; remember open tabs
 - Translucent Mica-style background
+- Tags and colour labels
+- Right-click menu in split view's right side
 
 Issues and pull requests are welcome.
 

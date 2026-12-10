@@ -3,7 +3,7 @@ import { Menu, MenuPopover, MenuList, MenuItem, MenuDivider } from "@fluentui/re
 import type { PositioningVirtualElement } from "@fluentui/react-components";
 import {
   ChevronDown12Regular, ChevronRight12Regular, Open20Regular, TabAdd20Regular, ArrowEject20Regular,
-  StarAdd20Regular,
+  StarAdd20Regular, Broom20Regular,
 } from "@fluentui/react-icons";
 import type { Location, Volume } from "../api";
 import { DriveIcon, LocationIconLarge } from "../fileIcons";
@@ -18,6 +18,7 @@ interface Props {
   onOpenInNewTab: (path: string) => void;
   onEject: (v: Volume) => void;
   onAddFavorite: (path: string) => void;
+  onCleanDrive: (v: Volume) => void;
 }
 
 interface Ctx { x: number; y: number; path: string; volume?: Volume }
@@ -115,12 +116,13 @@ export function ThisPCView(p: Props) {
               {!ctx.volume && !p.favorites.includes(ctx.path) && (
                 <MenuItem icon={<StarAdd20Regular />} onClick={() => p.onAddFavorite(ctx.path)}>Add to Favourites</MenuItem>
               )}
-              {ctx.volume?.ejectable && (
+              {ctx.volume && !ctx.volume.is_boot && (
                 <>
                   <MenuDivider />
-                  <MenuItem icon={<ArrowEject20Regular />} onClick={() => p.onEject(ctx.volume!)}>Eject</MenuItem>
+                  <MenuItem icon={<Broom20Regular />} onClick={() => p.onCleanDrive(ctx.volume!)}>Remove Mac clutter files…</MenuItem>
                 </>
               )}
+              {ctx.volume?.ejectable && <MenuItem icon={<ArrowEject20Regular />} onClick={() => p.onEject(ctx.volume!)}>Eject</MenuItem>}
             </MenuList>
           </MenuPopover>
         </Menu>

@@ -64,9 +64,11 @@ export const api = {
   listDir: (path: string) => call<Entry[]>("list_dir", { path }),
   pathExists: (path: string) => call<boolean>("path_exists", { path }),
   open: (path: string) => call<void>("open_path", { path }),
-  /** Returns [original, new] path pairs, used for undo. */
-  copy: (paths: string[], dest: string) => call<[string, string][]>("copy_items", { paths, dest }),
-  move: (paths: string[], dest: string) => call<[string, string][]>("move_items", { paths, dest }),
+  /** `policy`: per source path, what to do if the name is taken ("replace" | "skip" | "newer" | "keep"). */
+  copy: (paths: string[], dest: string, policy?: Record<string, ConflictChoice>) => call<TransferResult>("copy_items", { paths, dest, policy }),
+  move: (paths: string[], dest: string, policy?: Record<string, ConflictChoice>) => call<TransferResult>("move_items", { paths, dest, policy }),
+  findConflicts: (paths: string[], dest: string) => call<Conflict[]>("find_conflicts", { paths, dest }),
+  pauseTransfer: (paused: boolean) => call<void>("pause_transfer", { paused }),
   undoMove: (pairs: [string, string][]) => call<void>("undo_move", { pairs }),
   trash: (paths: string[]) => call<void>("trash_items", { paths }),
   rename: (path: string, newName: string) => call<string>("rename_item", { path, newName }),
@@ -81,7 +83,49 @@ export const api = {
   startDragOut: (paths: string[], icon: string, moveFiles: boolean) => call<void>("start_drag_out", { paths, icon, moveFiles }),
   volumes: () => call<Volume[]>("volumes"),
   ejectVolume: (path: string) => call<void>("eject_volume", { path }),
+  folderSizes: (paths: string[], id: number) => call<void>("folder_sizes", { paths, id }),
+  createNewFile: (dir: string, kind: NewFileKind) => call<string>("create_new_file", { dir, kind }),
+  devApps: () => call<{ vscode: boolean; iterm: boolean }>("dev_apps"),
+  openIn: (path: string, app: "terminal" | "iterm" | "vscode") => call<void>("open_in", { path, app }),
+  extract: (path: string, password?: string) => call<string>("extract_archive", { path, password: password ?? null }),
+  compressZip: (paths: string[], password?: string) => call<string>("compress_zip", { paths, password: password ?? null }),
+  /** (current path, new name) pairs; returns (old path, new path) pairs. */
+  batchRename: (pairs: [string, string][]) => call<[string, string][]>("batch_rename", { pairs }),
+  findDuplicates: (root: string, id: number) => call<FileInfo[][]>("find_duplicates", { root, id }),
+  biggestFiles: (root: string, id: number) => call<{ files: FileInfo[]; children: FileInfo[] }>("biggest_files", { root, id }),
+  cancelScan: () => call<void>("cancel_scan"),
+  dsStoreSettings: () => call<{ network: boolean; usb: boolean }>("ds_store_settings"),
+  setDsStore: (network: boolean, usb: boolean) => call<void>("set_ds_store", { network, usb }),
+  cleanMacClutter: (root: string) => call<number>("clean_mac_clutter", { root }),
+  readText: (path: string, max: number) => call<{ text: string; truncated: boolean; binary: boolean }>("read_text", { path, max }),
 };
+
+export type ConflictChoice = "replace" | "skip" | "newer" | "keep";
+export type NewFileKind = "txt" | "md" | "rtf" | "docx" | "xlsx" | "pptx";
+
+export interface TransferResult {
+  /** [original, new] for each item created, used for undo. */
+  pairs: [string, string][];
+  /** [item, reason] for items that couldn't be copied; the rest still finished. */
+  failed: [string, string][];
+}
+
+export interface Conflict {
+  src: string;
+  name: string;
+  src_is_dir: boolean;
+  dst_is_dir: boolean;
+  src_size: number;
+  dst_size: number;
+  src_modified: number | null;
+  dst_modified: number | null;
+}
+
+export interface FileInfo {
+  path: string;
+  size: number;
+  modified: number | null;
+}
 
 export interface TransferProgress {
   op: "copy" | "move";
@@ -351,8 +395,11 @@ async function mock(cmd: string, a: Record<string, any> = {}): Promise<unknown> 
         dest.push(mk(a.dest, name, src.is_dir, src.size, 0));
         pairs.push([p, `${a.dest}/${name}`]);
       }
-      return pairs;
+      return { pairs, failed: [] };
     }
+    case "find_conflicts": return [];
+    case "dev_apps": return { vscode: true, iterm: false };
+    case "ds_store_settings": return { network: false, usb: false };
     case "all_apps": return ["Calculator", "Chess", "Google Chrome", "Preview", "QuickTime Player", "Safari", "TextEdit", "Visual Studio Code", "VLC"]
       .map((n) => ({ name: n, path: `/Applications/${n}.app`, is_default: false }));
     case "apps_for_file": {
