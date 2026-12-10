@@ -18,7 +18,7 @@ export interface Entry {
 export interface Location {
   name: string;
   path: string;
-  kind: "home" | "desktop" | "downloads" | "documents" | "pictures" | "music" | "videos" | "drive";
+  kind: "home" | "desktop" | "downloads" | "documents" | "pictures" | "music" | "videos" | "applications" | "drive";
 }
 
 export interface Properties {
@@ -77,6 +77,8 @@ export const api = {
   appsForFile: (path: string) => call<AppInfo[]>("apps_for_file", { path }),
   openWith: (paths: string[], app: string) => call<void>("open_with", { paths, app }),
   cancelTransfer: () => call<void>("cancel_transfer"),
+  /** Starts a system drag of the files (icon is a PNG data URL). */
+  startDragOut: (paths: string[], icon: string, moveFiles: boolean) => call<void>("start_drag_out", { paths, icon, moveFiles }),
   volumes: () => call<Volume[]>("volumes"),
   ejectVolume: (path: string) => call<void>("eject_volume", { path }),
 };
@@ -204,6 +206,32 @@ export function getIcon(path: string): Promise<string | null> {
 }
 export const cachedIcon = (path: string) => iconCache.get(path);
 
+// ---------- Real macOS icons in file lists ----------
+// Apps get their own icon. Documents get the icon of the app that opens them, looked up once
+// per extension (all .docx files share Word's icon). Folders keep Pane's Windows-style folder.
+
+const typeIcons = new Map<string, string | null>();
+const typeWaits = new Map<string, Promise<string | null>>();
+const typeKey = (path: string, isDir: boolean, ext: string) =>
+  isDir ? (ext === "app" ? "app:" + path : null) : ext ? "ext:" + ext : null;
+
+/** Cached system icon: a data URL, null if there's none, undefined if not looked up yet. */
+export function cachedTypeIcon(path: string, isDir: boolean, ext: string): string | null | undefined {
+  const k = typeKey(path, isDir, ext);
+  return k ? typeIcons.get(k) : null;
+}
+export function getTypeIcon(path: string, isDir: boolean, ext: string): Promise<string | null> {
+  const k = typeKey(path, isDir, ext);
+  if (!k || !inTauri) return Promise.resolve(null);
+  if (typeIcons.has(k)) return Promise.resolve(typeIcons.get(k)!);
+  let w = typeWaits.get(k);
+  if (!w) {
+    w = getIcon(path).then((v) => { typeIcons.set(k, v); typeWaits.delete(k); return v; });
+    typeWaits.set(k, w);
+  }
+  return w;
+}
+
 // ---------------- Browser preview data ----------------
 
 const HOME = "/Users/you";
@@ -265,6 +293,7 @@ async function mock(cmd: string, a: Record<string, any> = {}): Promise<unknown> 
       { name: "Pictures", path: HOME + "/Pictures", kind: "pictures" },
       { name: "Music", path: HOME + "/Music", kind: "music" },
       { name: "Videos", path: HOME + "/Movies", kind: "videos" },
+      { name: "Applications", path: "/Applications", kind: "applications" },
       { name: "Macintosh HD", path: "/", kind: "drive" },
     ];
     case "list_dir": return [...(mockFs[a.path] ?? [])];

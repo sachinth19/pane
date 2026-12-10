@@ -26,7 +26,7 @@ export function Thumb({ entry, size, iconSize }: { entry: Entry; size: number; i
   }
   return (
     <div className="thumb" style={{ width: size, height: size }}>
-      <FileIcon isDir={entry.is_dir} ext={entry.extension} size={iconSize} />
+      <FileIcon isDir={entry.is_dir} ext={entry.extension} size={iconSize} path={entry.path} />
     </div>
   );
 }

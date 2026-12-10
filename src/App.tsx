@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Dialog, DialogSurface, DialogBody, DialogTitle, DialogContent, DialogActions, Button,
 } from "@fluentui/react-components";
-import { api, inTauri, startSearch } from "./api";
+import { api, cachedIcon, cachedTypeIcon, getIcon, inTauri, startSearch } from "./api";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { listen } from "@tauri-apps/api/event";
 import type { AppInfo, Entry, Location, Properties, Volume } from "./api";
 import type { Clipboard, SortKey, Tab, ViewMode } from "./types";
 import { baseName, parentOf, typeLabel, THIS_PC, setBootName } from "./format";
@@ -39,6 +40,48 @@ type UndoOp =
   | { kind: "create"; path: string; folder: boolean };
 const undoLabel = (op: UndoOp) =>
   op.kind === "move" ? "Undo Move" : op.kind === "copy" ? "Undo Copy" : op.kind === "rename" ? "Undo Rename" : "Undo New";
+
+const APPLICATIONS = "/Applications";
+/** The drive a path is on: "/Volumes/<name>" for other drives, "/" for the Mac's own disk. */
+const volumeOf = (p: string) => /^\/Volumes\/[^/]+/.exec(p)?.[0] ?? "/";
+/** Like Finder, dragging to another drive copies; on the same drive it moves. */
+const crossesDrives = (paths: string[], dest: string) => paths.some((p) => volumeOf(p) !== volumeOf(dest));
+
+/** Small PNG shown under the pointer while files are dragged out to other apps. */
+function dragImage(first: Entry, count: number): string {
+  const s = 64, c = document.createElement("canvas");
+  c.width = c.height = s;
+  const g = c.getContext("2d");
+  if (!g) return "";
+  const icon = cachedTypeIcon(first.path, first.is_dir, first.extension) ?? cachedIcon(first.path);
+  const finish = () => {
+    if (count > 1) {
+      g.fillStyle = "#0067C0";
+      g.beginPath(); g.arc(s - 13, 13, 12, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#fff"; g.font = "bold 13px -apple-system, sans-serif";
+      g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText(count > 99 ? "99+" : String(count), s - 13, 13.5);
+    }
+    return c.toDataURL("image/png");
+  };
+  if (icon) {
+    const img = new Image();
+    img.src = icon;
+    // Data URLs that are already cached decode synchronously in WebKit; fall through if not.
+    if (img.complete && img.naturalWidth) { g.drawImage(img, 4, 4, s - 8, s - 8); return finish(); }
+  }
+  // Fallback: a plain folder or page shape.
+  if (first.is_dir && first.extension !== "app") {
+    g.fillStyle = "#E8B33C";
+    g.fillRect(6, 14, 22, 8);
+    g.fillRect(6, 18, s - 12, s - 30);
+  } else {
+    g.fillStyle = "#ffffff"; g.strokeStyle = "#9CA3AF"; g.lineWidth = 2;
+    g.fillRect(14, 6, s - 28, s - 12); g.strokeRect(14, 6, s - 28, s - 12);
+    g.fillStyle = "#0067C0"; g.fillRect(20, 20, s - 40, 4); g.fillRect(20, 30, s - 40, 4); g.fillRect(20, 40, s - 48, 4);
+  }
+  return finish();
+}
 
 interface DragGhost { x: number; y: number; count: number; first: Entry; label: string | null }
 
@@ -84,6 +127,9 @@ export default function App() {
   const [ghost, setGhost] = useState<DragGhost | null>(null);
   const drag = useRef<{ x: number; y: number; paths: string[]; active: boolean; singleOnUp: string | null } | null>(null);
   const dropEl = useRef<HTMLElement | null>(null);
+  /** Paths currently being dragged out of the window (so a drop back into Pane moves them). */
+  const nativeOut = useRef<string[] | null>(null);
+  const [replaceAsk, setReplaceAsk] = useState<{ paths: string[]; dest: string; move: boolean; existing: string[] } | null>(null);
   const addressRef = useRef<AddressRowHandle>(null);
   const loadSeq = useRef(0);
   const clipHandledAt = useRef(0);
@@ -272,6 +318,27 @@ export default function App() {
       await refresh();
     }
   };
+  /** Drop handler: like runTransfer, but asks before replacing an app that's already in Applications. */
+  const dropInto = async (paths: string[], dest: string, move: boolean) => {
+    if (dest === APPLICATIONS) {
+      const existing: string[] = [];
+      for (const p of paths) {
+        const target = `${APPLICATIONS}/${baseName(p)}`;
+        if (target !== p && (await api.pathExists(target))) existing.push(target);
+      }
+      if (existing.length) { setReplaceAsk({ paths, dest, move, existing }); return; }
+    }
+    await runTransfer(paths, dest, move);
+  };
+  const confirmReplace = () => {
+    const r = replaceAsk;
+    setReplaceAsk(null);
+    if (!r) return;
+    guard(async () => {
+      await api.trash(r.existing); // old versions go to the Trash, so they can be recovered
+      await runTransfer(r.paths, r.dest, r.move);
+    });
+  };
   const paste = async () => {
     if (!clipboard || transferring || path === THIS_PC) return;
     const { mode, paths } = clipboard;
@@ -398,8 +465,8 @@ export default function App() {
   };
 
   // ---------- drag and drop ----------
-  const dragApi = useRef({ runTransfer, addFavorite, entries: visible, path });
-  dragApi.current = { runTransfer, addFavorite, entries: visible, path };
+  const dragApi = useRef({ dropInto, addFavorite, refresh, entries: visible, path });
+  dragApi.current = { dropInto, addFavorite, refresh, entries: visible, path };
 
   /** Finds the drop target under the pointer and whether dropping there makes sense. */
   const findTarget = (x: number, y: number, paths: string[]) => {
@@ -418,6 +485,24 @@ export default function App() {
     dropEl.current = el;
   };
 
+  /** Option/Ctrl copies, Cmd moves; otherwise copy across drives and move on the same drive, like Finder. */
+  const isCopy = (e: { altKey: boolean; ctrlKey: boolean; metaKey: boolean }, paths: string[], dest: string | null) =>
+    e.altKey || e.ctrlKey || (!e.metaKey && dest != null && crossesDrives(paths, dest));
+  const ghostIconAsked = useRef(false);
+
+  /** Hands the dragged files to macOS so they can be dropped into Finder, Mail, a browser and so on. */
+  const dragOut = (paths: string[], move: boolean) => {
+    const first = dragApi.current.entries.find((x) => x.path === paths[0]);
+    drag.current = null;
+    ghostIconAsked.current = false;
+    highlight(null);
+    setGhost(null);
+    if (!first) return;
+    nativeOut.current = paths;
+    api.startDragOut(paths, dragImage(first, paths.length), move)
+      .catch((err) => { nativeOut.current = null; console.error("drag out failed", err); });
+  };
+
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       const d = drag.current;
@@ -426,15 +511,21 @@ export default function App() {
         if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
         d.active = true;
       }
+      // Leaving the window hands the files to macOS, so they can be dropped in Finder, Mail and other apps.
+      if (inTauri && (e.clientX < 0 || e.clientY < 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight)) {
+        dragOut(d.paths, e.metaKey);
+        return;
+      }
       const { el, dest, fav } = findTarget(e.clientX, e.clientY, d.paths);
       highlight(el);
-      const copyMode = e.altKey || e.ctrlKey;
+      const copyMode = isCopy(e, d.paths, dest);
       const parent = d.paths[0] ? parentOf(d.paths[0]) : null;
       const label = fav ? "Add to Favourites"
         : dest == null ? null
         : !copyMode && dest === parent ? null
         : `${copyMode ? "Copy" : "Move"} to ${baseName(dest)}`;
       const first = dragApi.current.entries.find((x) => x.path === d.paths[0]);
+      if (first && !ghostIconAsked.current) { ghostIconAsked.current = true; getIcon(first.path); } // ready for a drag out
       if (first) setGhost({ x: e.clientX, y: e.clientY, count: d.paths.length, first, label });
     };
     const onUp = (e: MouseEvent) => {
@@ -448,19 +539,40 @@ export default function App() {
       const { dest, fav } = findTarget(e.clientX, e.clientY, d.paths);
       highlight(null);
       setGhost(null);
+      ghostIconAsked.current = false;
       const api2 = dragApi.current;
       if (fav) {
         d.paths.forEach((p) => { if (api2.entries.find((x) => x.path === p)?.is_dir) api2.addFavorite(p); });
         return;
       }
       if (!dest) return;
-      const copyMode = e.altKey || e.ctrlKey;
+      const copyMode = isCopy(e, d.paths, dest);
       if (!copyMode && d.paths.every((p) => parentOf(p) === dest)) return; // dropped where it already is
-      api2.runTransfer(d.paths, dest, !copyMode);
+      api2.dropInto(d.paths, dest, !copyMode);
+    };
+    // Some WebKit versions stop sending mousemove at the edge; leaving the page also starts the drag out.
+    const onLeave = (e: MouseEvent) => {
+      const d = drag.current;
+      if (d?.active && inTauri && e.buttons & 1) dragOut(d.paths, e.metaKey);
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
-    return () => { window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp); };
+    document.documentElement.addEventListener("mouseleave", onLeave);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      document.documentElement.removeEventListener("mouseleave", onLeave);
+    };
+  }, []);
+
+  // When a drag out of Pane ends, forget it and refresh in case the files were moved away.
+  useEffect(() => {
+    if (!inTauri) return;
+    const un = listen<boolean>("drag-out-ended", (ev) => {
+      window.setTimeout(() => { nativeOut.current = null; }, 300);
+      if (ev.payload) dragApi.current.refresh();
+    });
+    return () => { un.then((f) => f()); };
   }, []);
 
   // Files dragged in from Finder or other apps are copied into the folder under the pointer.
@@ -479,7 +591,9 @@ export default function App() {
         if (dest === THIS_PC) return;
         if (t.fav) { pl.paths.forEach((p) => dragApi.current.addFavorite(p)); return; }
         if (pl.paths.every((p) => parentOf(p) === dest)) return;
-        dragApi.current.runTransfer(pl.paths, dest, false);
+        // Our own files dragged out and back in move on the same drive; files from other apps are copied.
+        const own = nativeOut.current != null && nativeOut.current.length === pl.paths.length && pl.paths.every((p) => nativeOut.current!.includes(p));
+        dragApi.current.dropInto(pl.paths, dest, own && !crossesDrives(pl.paths, dest));
       } else {
         highlight(null);
       }
@@ -655,6 +769,7 @@ export default function App() {
         {atPC ? (
           <ThisPCView
             folders={locations.filter((l) => l.kind !== "drive" && l.kind !== "home")}
+            home={locations.find((l) => l.kind === "home")}
             volumes={vols}
             favorites={favorites}
             onOpen={(p) => navigate(p, false)}
@@ -693,7 +808,7 @@ export default function App() {
         {detailsOpen && !atPC && <DetailsPane selected={selectedEntries} folderPath={path} folderCount={visible.length} />}
       </div>
       <StatusBar
-        count={atPC ? locations.filter((l) => l.kind !== "drive" && l.kind !== "home").length + vols.length : visible.length}
+        count={atPC ? locations.filter((l) => l.kind !== "drive").length + vols.length : visible.length}
         selectedCount={selectedPaths.length}
         selectedBytes={selBytes}
         note={searchResults == null ? null
@@ -747,7 +862,7 @@ export default function App() {
       {ghost && (
         <div className="drag-ghost" style={{ left: ghost.x + 14, top: ghost.y + 14 }}>
           <div className="drag-icon">
-            <FileIcon isDir={ghost.first.is_dir} ext={ghost.first.extension} size={40} />
+            <FileIcon isDir={ghost.first.is_dir} ext={ghost.first.extension} size={40} path={ghost.first.path} />
             {ghost.count > 1 && <span className="drag-count">{ghost.count}</span>}
           </div>
           {ghost.label && <div className="drag-label">{ghost.label}</div>}
@@ -759,6 +874,21 @@ export default function App() {
         onClose={() => setChooseFor(null)}
         onOpen={(app) => { const files = chooseFor ?? []; setChooseFor(null); guard(() => api.openWith(files, app)); }}
       />
+      <Dialog open={!!replaceAsk} onOpenChange={(_, d) => { if (!d.open) setReplaceAsk(null); }}>
+        <DialogSurface style={{ maxWidth: 440 }}>
+          <DialogBody>
+            <DialogTitle>Replace {replaceAsk?.existing.length === 1 ? `“${baseName(replaceAsk.existing[0])}”` : `${replaceAsk?.existing.length} apps`}?</DialogTitle>
+            <DialogContent>
+              {replaceAsk?.existing.length === 1 ? "An app with this name is already in Applications." : "Apps with these names are already in Applications."}{" "}
+              Replacing moves the old {replaceAsk?.existing.length === 1 ? "version" : "versions"} to the Trash.
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setReplaceAsk(null)}>Cancel</Button>
+              <Button appearance="primary" onClick={confirmReplace}>Replace</Button>
+            </DialogActions>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
       <Dialog open={!!error} onOpenChange={(_, d) => { if (!d.open) setError(null); }}>
         <DialogSurface style={{ maxWidth: 420 }}>
           <DialogBody>

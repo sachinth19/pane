@@ -44,9 +44,9 @@ whether Pane may access it — click **Allow**. To allow everything at once, add
 - Search the current folder and all its subfolders (wildcards like `*.dta` work); right-click a result → Open file location
 - Command bar: New, Cut, Copy, Paste, Rename, Delete, Sort, View
 - A **This PC** start page with your folders and drives, showing free space like Windows; **Eject** drives from the sidebar or This PC
-- Navigation pane with Quick access folders, drives and your own **Favourites** (right-click a folder → Add to Favourites)
+- Navigation pane with Quick access folders, Home, Applications, drives and your own **Favourites** (right-click a folder → Add to Favourites)
 - **Open with** in the right-click menu: the apps macOS suggests for a file, or **Choose another app**
-- **Drag and drop**: drag files onto folders, the sidebar or the address bar to move them (hold Option or Ctrl to copy); drop files in from Finder to copy them; drop a folder on **Favourites** to pin it
+- **Drag and drop**: drag files onto folders, the sidebar or the address bar to move them (hold Option or Ctrl to copy); drop files in from Finder to copy them; drop a folder on **Favourites** to pin it; drag files out to Finder, Mail or any other app; drop a downloaded app on **Applications** to install it
 - **Thumbnails** for photos, videos and PDFs in Large icons view, and a **Details pane** (Details button or Alt+Shift+P) with a big preview
 - **Undo** (Cmd+Z / Ctrl+Z) for moves, copies, renames and new items
 - **Progress window** with time remaining and Cancel for large copies and moves
@@ -120,7 +120,6 @@ Merges that don't change the version don't create a release. You can also start 
 
 ## Roadmap
 
-- Drag files out of Pane into other apps
 - Ask before replacing files with the same name
 - Search inside subfolders
 - Pin folders to Quick access; remember open tabs
