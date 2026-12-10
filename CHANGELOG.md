@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - **Drag files out of Pane** into Finder, the Desktop, Mail, browsers and other apps. Files are copied; hold Cmd to move them instead
 - **Applications** in the sidebar under This PC: drag a downloaded app onto it to install it. If the app is already there, Pane asks before replacing it and puts the old version in the Trash
