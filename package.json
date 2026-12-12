@@ -1,17 +1,22 @@
 {
   "name": "pane",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.5.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "setup-updater": "node scripts/setup-updater.mjs",
+    "release-mac": "bash scripts/release-mac.sh"
   },
   "dependencies": {
     "@fluentui/react-components": "^9.54.0",
     "@fluentui/react-icons": "^2.0.250",
     "@tauri-apps/api": "^2.0.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
+    "highlight.js": "^11.12.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

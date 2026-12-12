@@ -1,6 +1,7 @@
 //! File-system back end. Every command the UI calls lives here.
 
 use serde::Serialize;
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -8,6 +9,10 @@ use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Runtime, State};
+
+#[cfg(target_os = "macos")]
+mod drag_out;
+mod extras;
 
 // ---------- Types sent to the UI ----------
 
@@ -28,7 +33,7 @@ pub struct Entry {
 pub struct Location {
     name: String,
     path: String,
-    kind: String, // "home" | "desktop" | "downloads" | "documents" | "pictures" | "music" | "videos" | "drive"
+    kind: String, // "home" | "desktop" | "downloads" | "documents" | "pictures" | "music" | "videos" | "applications" | "drive"
 }
 
 #[derive(Serialize)]
@@ -180,6 +185,8 @@ fn locations() -> Vec<Location> {
     push("Pictures", dirs::picture_dir(), "pictures");
     push("Music", dirs::audio_dir(), "music");
     push("Videos", dirs::video_dir(), "videos");
+    #[cfg(target_os = "macos")]
+    push("Applications", Some(PathBuf::from("/Applications")), "applications");
 
     // Drives ("This PC")
     #[cfg(target_os = "macos")]
@@ -252,6 +259,49 @@ fn open_path(path: String) -> Result<(), String> {
 #[derive(Default)]
 pub struct TransferState {
     cancel: AtomicBool,
+    paused: AtomicBool,
+}
+
+/// What to do when an item with the same name is already at the destination.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum OnConflict {
+    /// Copy under a new name ("a - Copy.txt").
+    Keep,
+    /// Old item to the Trash, then copy. Folders are combined instead (see `copy_merge`).
+    Replace,
+    Skip,
+    /// Replace only if the incoming item was modified more recently.
+    Newer,
+}
+
+fn parse_policy(s: &str) -> OnConflict {
+    match s {
+        "replace" => OnConflict::Replace,
+        "skip" => OnConflict::Skip,
+        "newer" => OnConflict::Newer,
+        _ => OnConflict::Keep,
+    }
+}
+
+fn modified_ms(p: &Path) -> u64 {
+    fs::metadata(p).ok().and_then(|m| ms(m.modified())).unwrap_or(0)
+}
+
+/// Mac "packages" look like folders but are single items (apps, Photos libraries, Pages
+/// documents…). They're replaced as a whole, never combined.
+fn is_package(p: &Path) -> bool {
+    const PKG: [&str; 16] = ["app", "bundle", "framework", "plugin", "kext", "pkg", "mpkg", "photoslibrary", "musiclibrary",
+        "pages", "numbers", "key", "rtfd", "xcodeproj", "xcworkspace", "playground"];
+    p.extension().map(|e| e.to_string_lossy().to_lowercase()).is_some_and(|e| PKG.contains(&e.as_str()))
+}
+
+/// A real folder (not a package), so two of them with the same name can be combined.
+fn is_plain_dir(p: &Path) -> bool {
+    p.is_dir() && !is_package(p)
+}
+
+fn to_trash(p: &Path) -> io::Result<()> {
+    trash::delete(p).map_err(|e| io::Error::other(e.to_string()))
 }
 
 #[derive(Serialize, Clone)]
@@ -269,6 +319,7 @@ struct Progress {
 struct Prog<'a, R: Runtime> {
     app: &'a AppHandle<R>,
     cancel: &'a AtomicBool,
+    paused: Option<&'a AtomicBool>,
     p: Progress,
     last: Instant,
 }
@@ -280,11 +331,16 @@ impl<R: Runtime> Prog<'_, R> {
             let _ = self.app.emit("transfer-progress", self.p.clone());
         }
     }
+    /// Stops with `Interrupted` when cancelled; waits here while paused.
     fn check(&self) -> io::Result<()> {
-        if self.cancel.load(Ordering::Relaxed) {
-            Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"))
-        } else {
-            Ok(())
+        loop {
+            if self.cancel.load(Ordering::Relaxed) {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+            }
+            if !self.paused.is_some_and(|p| p.load(Ordering::Relaxed)) {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
     }
 }
@@ -383,20 +439,75 @@ fn copy_tree<R: Runtime>(src: &Path, dst: &Path, pr: &mut Prog<R>, fast: bool) -
 
 type Pair = (String, String);
 
-/// Copies (or moves) each (source, target) pair with progress events.
-/// Returns the pairs that finished; on error or cancel, the half-done item is removed.
-fn run_jobs<R: Runtime>(app: &AppHandle<R>, cancel: &AtomicBool, jobs: Vec<(PathBuf, PathBuf)>, is_move: bool, dest_label: String) -> io::Result<Vec<Pair>> {
-    let mut done: Vec<Pair> = Vec::new();
+/// Copies `src` folder's contents into the existing folder `dst`, like Windows does when two
+/// folders have the same name. Files that exist in both follow `rule`.
+fn copy_merge<R: Runtime>(src: &Path, dst: &Path, rule: OnConflict, pr: &mut Prog<R>, fast: bool) -> io::Result<()> {
+    for e in fs::read_dir(src)? {
+        pr.check()?;
+        let e = e?;
+        let s = e.path();
+        let d = dst.join(e.file_name());
+        let sm = fs::symlink_metadata(&s)?;
+        if fs::symlink_metadata(&d).is_err() {
+            copy_tree(&s, &d, pr, fast)?;
+        } else if sm.is_dir() && is_plain_dir(&s) && is_plain_dir(&d) {
+            copy_merge(&s, &d, rule, pr, fast)?;
+        } else {
+            let replace = match rule {
+                OnConflict::Replace => true,
+                OnConflict::Newer => modified_ms(&s) > modified_ms(&d),
+                OnConflict::Skip => false,
+                OnConflict::Keep => {
+                    copy_tree(&s, &copy_name(dst, &s), pr, fast)?;
+                    continue;
+                }
+            };
+            if replace {
+                to_trash(&d)?;
+                copy_tree(&s, &d, pr, fast)?;
+            } else {
+                // Skipped: count it as done so the progress bar still reaches 100%.
+                let (mut b, mut f) = (0, 0);
+                measure(&s, &mut b, &mut f);
+                pr.p.done_bytes += b;
+                pr.p.done_files += f;
+                pr.emit(false);
+            }
+        }
+    }
+    Ok(())
+}
+
+struct Job {
+    src: PathBuf,
+    target: PathBuf,
+    /// Combine into the existing folder `target` using this rule.
+    merge: Option<OnConflict>,
+}
+
+#[derive(Serialize, Default)]
+pub struct TransferResult {
+    /// (original, new) for every item created, so the UI can undo.
+    pairs: Vec<Pair>,
+    /// (item, reason) for items that failed. The others still finish.
+    failed: Vec<Pair>,
+}
+
+/// Copies (or moves) each job with progress events. An item that fails is reported and the
+/// rest carry on; cancelling stops everything. A half-copied item is removed.
+fn run_jobs<R: Runtime>(app: &AppHandle<R>, cancel: &AtomicBool, paused: Option<&AtomicBool>, jobs: Vec<Job>, is_move: bool, dest_label: String) -> io::Result<TransferResult> {
+    let mut out = TransferResult::default();
     if jobs.is_empty() {
-        return Ok(done);
+        return Ok(out);
     }
     let (mut bytes, mut files) = (0, 0);
-    for (src, _) in &jobs {
-        measure(src, &mut bytes, &mut files);
+    for j in &jobs {
+        measure(&j.src, &mut bytes, &mut files);
     }
     let mut pr = Prog {
         app,
         cancel,
+        paused,
         last: Instant::now(),
         p: Progress {
             op: if is_move { "move".into() } else { "copy".into() },
@@ -412,66 +523,159 @@ fn run_jobs<R: Runtime>(app: &AppHandle<R>, cancel: &AtomicBool, jobs: Vec<(Path
     pr.emit(true);
 
     let mut result: io::Result<()> = Ok(());
-    for (src, target) in &jobs {
-        let fast = target.parent().map(|d| same_device(src, d)).unwrap_or(false);
-        if let Err(e) = copy_tree(src, target, &mut pr, fast) {
-            let _ = if target.is_dir() { fs::remove_dir_all(target) } else { fs::remove_file(target) };
-            result = Err(e);
-            break;
-        }
-        if is_move {
-            let removed = if src.is_dir() { fs::remove_dir_all(src) } else { fs::remove_file(src) };
-            if let Err(e) = removed {
+    for j in &jobs {
+        let fast = j.target.parent().map(|d| same_device(&j.src, d)).unwrap_or(false);
+        let r = match j.merge {
+            Some(rule) => copy_merge(&j.src, &j.target, rule, &mut pr, fast),
+            None => copy_tree(&j.src, &j.target, &mut pr, fast),
+        };
+        if let Err(e) = r {
+            if j.merge.is_none() {
+                let _ = if j.target.is_dir() { fs::remove_dir_all(&j.target) } else { fs::remove_file(&j.target) };
+            }
+            if e.kind() == io::ErrorKind::Interrupted {
                 result = Err(e);
                 break;
             }
+            out.failed.push((j.src.to_string_lossy().to_string(), e.to_string()));
+            continue;
         }
-        done.push((src.to_string_lossy().to_string(), target.to_string_lossy().to_string()));
+        if is_move {
+            let removed = if j.src.is_dir() { fs::remove_dir_all(&j.src) } else { fs::remove_file(&j.src) };
+            if let Err(e) = removed {
+                out.failed.push((j.src.to_string_lossy().to_string(), format!("Copied, but the original couldn't be removed: {e}")));
+            }
+        }
+        if j.merge.is_none() {
+            out.pairs.push((j.src.to_string_lossy().to_string(), j.target.to_string_lossy().to_string()));
+        }
     }
     pr.p.finished = true;
     pr.emit(true);
-    result.map(|_| done)
+    result.map(|_| out)
 }
 
 fn io_to_string(e: io::Error) -> String {
     if e.kind() == io::ErrorKind::Interrupted { "__cancelled__".into() } else { e.to_string() }
 }
 
-/// Copies or moves items into `dest`. Returns (original, new) path pairs so the UI can undo.
-fn transfer<R: Runtime>(app: &AppHandle<R>, cancel: &AtomicBool, paths: Vec<String>, dest: String, is_move: bool) -> Result<Vec<Pair>, String> {
-    cancel.store(false, Ordering::Relaxed);
+/// Copies or moves items into `dest`. `policy` says, per source path, what to do when the
+/// destination already has an item with that name ("replace", "skip", "newer" or "keep").
+fn transfer<R: Runtime>(app: &AppHandle<R>, state: &TransferState, paths: Vec<String>, dest: String, is_move: bool, policy: HashMap<String, String>) -> Result<TransferResult, String> {
+    state.cancel.store(false, Ordering::Relaxed);
     let dest_path = PathBuf::from(&dest);
-    let mut renamed: Vec<Pair> = Vec::new();
-    let mut jobs: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut out = TransferResult::default();
+    let mut jobs: Vec<Job> = Vec::new();
     for p in paths {
         let src = PathBuf::from(&p);
-        if is_move && src.parent() == Some(dest_path.as_path()) {
+        let same_folder = src.parent() == Some(dest_path.as_path());
+        if is_move && same_folder {
             continue; // moving into the same folder does nothing, like Windows
         }
         if dest_path.starts_with(&src) {
             return Err(format!("The destination folder is a subfolder of the source folder: {}", src.display()));
         }
-        let target = copy_name(&dest_path, &src);
+        let plain = dest_path.join(src.file_name().unwrap_or_default());
+        let exists = fs::symlink_metadata(&plain).is_ok();
+        let mut merge = None;
+        let target = if !exists {
+            plain
+        } else if same_folder {
+            copy_name(&dest_path, &src) // copy into its own folder: "a - Copy.txt", like Windows
+        } else {
+            let rule = policy.get(&p).map(|s| parse_policy(s)).unwrap_or(OnConflict::Keep);
+            match rule {
+                OnConflict::Keep => copy_name(&dest_path, &src),
+                // Two folders: combine them; the rule decides for clashing files inside.
+                _ if is_plain_dir(&src) && is_plain_dir(&plain) => {
+                    merge = Some(rule);
+                    plain
+                }
+                OnConflict::Skip => continue,
+                OnConflict::Newer if modified_ms(&src) <= modified_ms(&plain) => continue,
+                OnConflict::Replace | OnConflict::Newer => {
+                    // The old item goes to the Trash, so it can be recovered.
+                    if let Err(e) = to_trash(&plain) {
+                        out.failed.push((p.clone(), format!("Couldn't move the existing item to the Trash: {e}")));
+                        continue;
+                    }
+                    plain
+                }
+            }
+        };
         // A move on the same drive is just a rename: instant, no progress needed.
-        if is_move && fs::rename(&src, &target).is_ok() {
-            renamed.push((p, target.to_string_lossy().to_string()));
+        if is_move && merge.is_none() && fs::rename(&src, &target).is_ok() {
+            out.pairs.push((p, target.to_string_lossy().to_string()));
             continue;
         }
-        jobs.push((src, target));
+        jobs.push(Job { src, target, merge });
     }
-    let mut done = run_jobs(app, cancel, jobs, is_move, dest).map_err(io_to_string)?;
-    renamed.append(&mut done);
-    Ok(renamed)
+    let done = run_jobs(app, &state.cancel, Some(&state.paused), jobs, is_move, dest).map_err(io_to_string)?;
+    out.pairs.extend(done.pairs);
+    out.failed.extend(done.failed);
+    Ok(out)
 }
 
 #[tauri::command]
-async fn copy_items(app: AppHandle, state: State<'_, TransferState>, paths: Vec<String>, dest: String) -> Result<Vec<Pair>, String> {
-    transfer(&app, &state.cancel, paths, dest, false)
+async fn copy_items(app: AppHandle, state: State<'_, TransferState>, paths: Vec<String>, dest: String, policy: Option<HashMap<String, String>>) -> Result<TransferResult, String> {
+    transfer(&app, &state, paths, dest, false, policy.unwrap_or_default())
 }
 
 #[tauri::command]
-async fn move_items(app: AppHandle, state: State<'_, TransferState>, paths: Vec<String>, dest: String) -> Result<Vec<Pair>, String> {
-    transfer(&app, &state.cancel, paths, dest, true)
+async fn move_items(app: AppHandle, state: State<'_, TransferState>, paths: Vec<String>, dest: String, policy: Option<HashMap<String, String>>) -> Result<TransferResult, String> {
+    transfer(&app, &state, paths, dest, true, policy.unwrap_or_default())
+}
+
+/// An item that already exists at the destination of a copy or move.
+#[derive(Serialize)]
+struct Conflict {
+    src: String,
+    name: String,
+    src_is_dir: bool,
+    dst_is_dir: bool,
+    src_size: u64,
+    dst_size: u64,
+    src_modified: Option<u64>,
+    dst_modified: Option<u64>,
+}
+
+/// Which items would clash with something already in `dest`, so the UI can ask what to do.
+#[tauri::command]
+async fn find_conflicts(paths: Vec<String>, dest: String) -> Vec<Conflict> {
+    let dest_path = PathBuf::from(&dest);
+    let mut out = Vec::new();
+    for p in paths {
+        let src = PathBuf::from(&p);
+        if src.parent() == Some(dest_path.as_path()) {
+            continue;
+        }
+        let name = src.file_name().unwrap_or_default();
+        let target = dest_path.join(name);
+        let (Ok(sm), Ok(dm)) = (fs::metadata(&src), fs::metadata(&target)) else { continue };
+        // Packages (apps…) count as single items, with their total size.
+        let size = |p: &Path, m: &fs::Metadata| -> u64 {
+            if !m.is_dir() {
+                m.len()
+            } else if is_package(p) {
+                let (mut b, mut f) = (0, 0);
+                measure(p, &mut b, &mut f);
+                b
+            } else {
+                0
+            }
+        };
+        out.push(Conflict {
+            src: p.clone(),
+            name: name.to_string_lossy().to_string(),
+            src_is_dir: is_plain_dir(&src),
+            dst_is_dir: is_plain_dir(&target),
+            src_size: size(&src, &sm),
+            dst_size: size(&target, &dm),
+            src_modified: ms(sm.modified()),
+            dst_modified: ms(dm.modified()),
+        });
+    }
+    out
 }
 
 /// Undo of a move: puts each item back at exactly its original path.
@@ -492,10 +696,14 @@ fn move_back<R: Runtime>(app: &AppHandle<R>, cancel: &AtomicBool, pairs: Vec<Pai
             label = parent.to_string_lossy().to_string();
         }
         if fs::rename(&c, &o).is_err() {
-            jobs.push((c, o));
+            jobs.push(Job { src: c, target: o, merge: None });
         }
     }
-    run_jobs(app, cancel, jobs, true, label).map(|_| ()).map_err(io_to_string)
+    let r = run_jobs(app, cancel, None, jobs, true, label).map_err(io_to_string)?;
+    match r.failed.first() {
+        Some((item, why)) => Err(format!("Couldn't move back {item}: {why}")),
+        None => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -506,6 +714,13 @@ async fn undo_move(app: AppHandle, state: State<'_, TransferState>, pairs: Vec<P
 #[tauri::command]
 fn cancel_transfer(state: State<'_, TransferState>) {
     state.cancel.store(true, Ordering::Relaxed);
+    state.paused.store(false, Ordering::Relaxed);
+}
+
+/// Pauses or resumes the copy or move that's running.
+#[tauri::command]
+fn pause_transfer(state: State<'_, TransferState>, paused: bool) {
+    state.paused.store(paused, Ordering::Relaxed);
 }
 
 // ---------- Drives ("This PC") ----------
@@ -1010,9 +1225,15 @@ function run(argv) {
   var ws = $.NSWorkspace.sharedWorkspace;
   var out = {};
   for (var i = 0; i < argv.length; i++) {
-    var img = ws.iconForFile(argv[i]);
+    var p = argv[i];
+    // For documents, only use the system icon when an app opens them; otherwise Pane keeps its own icon.
+    if (!/\.app\/?$/i.test(p)) {
+      var app = ws.URLForApplicationToOpenURL($.NSURL.fileURLWithPath(p));
+      if (!app || app.isNil()) continue;
+    }
+    var img = ws.iconForFile(p);
     var b64 = null;
-    try { b64 = drawBitmap(img, 64); } catch (e) {}
+    try { b64 = drawBitmap(img, 128); } catch (e) {}
     if (!b64) { try { b64 = drawImage(img, 32); } catch (e) {} }
     if (b64) out[argv[i]] = b64;
   }
@@ -1097,10 +1318,41 @@ fn open_with(paths: Vec<String>, app: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Hands dragged files to the system so they can be dropped into Finder or other apps.
+/// Emits "drag-out-ended" with `true` if something accepted the drop.
+#[tauri::command]
+async fn start_drag_out(app: AppHandle, window: tauri::WebviewWindow, paths: Vec<String>, icon: String, move_files: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let ns_window = window.ns_window().map_err(err)? as usize;
+        let handle = app.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.run_on_main_thread(move || {
+            let on_end = Box::new(move |dropped: bool| {
+                let _ = handle.emit("drag-out-ended", dropped);
+            });
+            // SAFETY: the pointer comes from Tauri's live main window, used on the main thread.
+            let r = unsafe { drag_out::start(ns_window as *mut std::ffi::c_void, &paths, &icon, move_files, on_end) };
+            let _ = tx.send(r);
+        })
+        .map_err(err)?;
+        rx.recv().map_err(err)?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, window, paths, icon, move_files);
+        Err("Dragging files out of Pane only works on macOS for now.".into())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(TransferState::default())
+        .manage(extras::SizeState::default())
+        .manage(extras::ScanState::default())
         .manage(SearchState::default())
         .invoke_handler(tauri::generate_handler![
             home_dir,
@@ -1126,7 +1378,24 @@ pub fn run() {
             volumes,
             eject_volume,
             search_cancel,
-            thumbnail
+            thumbnail,
+            start_drag_out,
+            pause_transfer,
+            find_conflicts,
+            extras::folder_sizes,
+            extras::create_new_file,
+            extras::dev_apps,
+            extras::open_in,
+            extras::extract_archive,
+            extras::compress_zip,
+            extras::batch_rename,
+            extras::find_duplicates,
+            extras::biggest_files,
+            extras::cancel_scan,
+            extras::ds_store_settings,
+            extras::set_ds_store,
+            extras::clean_mac_clutter,
+            extras::read_text
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pane");
@@ -1147,7 +1416,9 @@ mod tests {
     fn copy_move_and_cancel() {
         let app = tauri::test::mock_app();
         let handle = app.handle().clone();
-        let cancel = AtomicBool::new(false);
+        let state = TransferState::default();
+        let cancel = &state.cancel;
+        let no = HashMap::new;
         let root = tmp("t");
         let src = root.join("src");
         let dst = root.join("dst");
@@ -1158,7 +1429,7 @@ mod tests {
         fs::write(src.join("sub/a.txt"), b"hello").unwrap();
 
         // chunked copy path (as across drives)
-        let mut pr = Prog { app: &handle, cancel: &cancel, last: Instant::now(), p: Progress {
+        let mut pr = Prog { app: &handle, cancel, paused: None, last: Instant::now(), p: Progress {
             op: "copy".into(), dest: String::new(), done_bytes: 0, total_bytes: 0, done_files: 0,
             total_files: 0, current: String::new(), finished: false } };
         copy_file(&src.join("big.bin"), &dst.join("big-chunked.bin"), &mut pr, false).unwrap();
@@ -1174,27 +1445,73 @@ mod tests {
         // copying a folder, twice -> "src - Copy"
         let s = src.to_string_lossy().to_string();
         let d = dst.to_string_lossy().to_string();
-        transfer(&handle, &cancel, vec![s.clone()], d.clone(), false).unwrap();
-        let second = transfer(&handle, &cancel, vec![s.clone()], d.clone(), false).unwrap();
+        cancel.store(false, Ordering::Relaxed);
+        transfer(&handle, &state, vec![s.clone()], d.clone(), false, no()).unwrap();
+        let second = transfer(&handle, &state, vec![s.clone()], d.clone(), false, no()).unwrap().pairs;
         assert_eq!(second[0].1, dst.join("src - Copy").to_string_lossy());
         assert_eq!(fs::read(dst.join("src/sub/a.txt")).unwrap(), b"hello");
         assert!(dst.join("src - Copy/big.bin").exists());
 
         // moving into own subfolder is refused; moving elsewhere works
-        assert!(transfer(&handle, &cancel, vec![s.clone()], src.join("sub").to_string_lossy().to_string(), true).is_err());
-        let moved = transfer(&handle, &cancel, vec![src.join("sub/a.txt").to_string_lossy().to_string()], d.clone(), true).unwrap();
+        assert!(transfer(&handle, &state, vec![s.clone()], src.join("sub").to_string_lossy().to_string(), true, no()).is_err());
+        let moved = transfer(&handle, &state, vec![src.join("sub/a.txt").to_string_lossy().to_string()], d.clone(), true, no()).unwrap().pairs;
         assert!(!src.join("sub/a.txt").exists());
         assert!(dst.join("a.txt").exists());
         assert_eq!(moved[0].1, dst.join("a.txt").to_string_lossy());
 
         // undo puts it back exactly where it was
-        move_back(&handle, &cancel, moved).unwrap();
+        move_back(&handle, cancel, moved).unwrap();
         assert!(src.join("sub/a.txt").exists());
         assert!(!dst.join("a.txt").exists());
 
         // a copy reports where each copy went
-        let copied = transfer(&handle, &cancel, vec![src.join("sub/a.txt").to_string_lossy().to_string()], d.clone(), false).unwrap();
+        let copied = transfer(&handle, &state, vec![src.join("sub/a.txt").to_string_lossy().to_string()], d.clone(), false, no()).unwrap().pairs;
         assert_eq!(copied[0].1, dst.join("a.txt").to_string_lossy());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn conflicts_skip_newer_and_merge() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let state = TransferState::default();
+        let root = tmp("c");
+        let (a, b) = (root.join("a"), root.join("b"));
+        fs::create_dir_all(a.join("docs")).unwrap();
+        fs::create_dir_all(b.join("docs")).unwrap();
+        fs::write(a.join("x.txt"), b"new").unwrap();
+        fs::write(b.join("x.txt"), b"old").unwrap();
+        fs::write(a.join("docs/one.txt"), b"1").unwrap();
+        fs::write(a.join("docs/same.txt"), b"incoming").unwrap();
+        fs::write(b.join("docs/same.txt"), b"kept").unwrap();
+        fs::write(b.join("docs/two.txt"), b"2").unwrap();
+        let s = |p: &Path| p.to_string_lossy().to_string();
+        let found = tauri::async_runtime::block_on(find_conflicts(vec![s(&a.join("x.txt")), s(&a.join("docs"))], s(&b)));
+        assert_eq!(found.len(), 2);
+
+        // skip leaves the old file alone
+        let pol = HashMap::from([(s(&a.join("x.txt")), "skip".to_string())]);
+        let r = transfer(&handle, &state, vec![s(&a.join("x.txt"))], s(&b), false, pol).unwrap();
+        assert!(r.pairs.is_empty());
+        assert_eq!(fs::read(b.join("x.txt")).unwrap(), b"old");
+
+        // "replace if newer" skips when the incoming file is older
+        let old = SystemTime::now() - std::time::Duration::from_secs(3600);
+        fs::File::options().write(true).open(a.join("x.txt")).unwrap().set_modified(old).unwrap();
+        let pol = HashMap::from([(s(&a.join("x.txt")), "newer".to_string())]);
+        transfer(&handle, &state, vec![s(&a.join("x.txt"))], s(&b), false, pol).unwrap();
+        assert_eq!(fs::read(b.join("x.txt")).unwrap(), b"old");
+
+        // folders with the same name are combined; with "skip", clashing files inside stay as they were
+        let pol = HashMap::from([(s(&a.join("docs")), "skip".to_string())]);
+        let r = transfer(&handle, &state, vec![s(&a.join("docs"))], s(&b), false, pol).unwrap();
+        assert!(r.failed.is_empty());
+        assert_eq!(fs::read(b.join("docs/one.txt")).unwrap(), b"1");
+        assert_eq!(fs::read(b.join("docs/two.txt")).unwrap(), b"2");
+        assert_eq!(fs::read(b.join("docs/same.txt")).unwrap(), b"kept");
+        assert!(!b.join("docs/docs").exists());
+        assert!(is_package(Path::new("/Applications/Safari.app")));
+        assert!(!is_plain_dir(&root.join("missing.app")));
         let _ = fs::remove_dir_all(&root);
     }
 

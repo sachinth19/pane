@@ -29,7 +29,7 @@ export function StatusBar({ count, selectedCount, selectedBytes, note, view, onV
       <button className={"status-btn" + (view === "details" ? " on" : "")} onClick={() => onView("details")} title="Details">
         <TextBulletListLtr20Regular />
       </button>
-      <button className={"status-btn" + (view === "icons" ? " on" : "")} onClick={() => onView("icons")} title="Large icons">
+      <button className={"status-btn" + (view === "large" ? " on" : "")} onClick={() => onView("large")} title="Large icons">
         <Grid20Regular />
       </button>
     </div>

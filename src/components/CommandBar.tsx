@@ -5,10 +5,14 @@ import {
 import {
   AddCircle20Regular, Cut20Regular, Copy20Regular, ClipboardPaste20Regular, Rename20Regular,
  Delete20Regular, ArrowSort20Regular, Grid20Regular, MoreHorizontal20Regular,
-  FolderAdd20Regular, DocumentAdd20Regular, TextBulletListLtr20Regular, ChevronDown12Regular,
-  Info20Regular, Eye20Regular, ArrowUndo20Regular,
+  FolderAdd20Regular, TextBulletListLtr20Regular, ChevronDown12Regular,
+  Info20Regular, Eye20Regular, ArrowUndo20Regular, AppsList20Regular, SplitVertical20Regular,
+  DocumentCopy20Regular, DataPie20Regular, ArrowSync20Regular, Settings20Regular, TabArrowLeft20Regular,
 } from "@fluentui/react-icons";
+import { NewItems } from "./ContextMenu";
+import type { NewFileKind } from "../api";
 import type { SortKey, ViewMode } from "../types";
+import { VIEW_ORDER, VIEW_LABELS } from "../types";
 
 interface Props {
   hasSelection: boolean;
@@ -35,6 +39,17 @@ interface Props {
   canCreate: boolean;
   onUndo: () => void;
   onToggleDetails: () => void;
+  onNewKind: (kind: NewFileKind) => void;
+  split: boolean;
+  onToggleSplit: () => void;
+  canReopenTab: boolean;
+  onReopenTab: () => void;
+  /** Scans need a real folder (not This PC). */
+  canScan: boolean;
+  onDuplicates: () => void;
+  onBigFiles: () => void;
+  onCheckUpdates: () => void;
+  onOptions: () => void;
 }
 
 const SORTS: [SortKey, string][] = [["name", "Name"], ["modified", "Date modified"], ["type", "Type"], ["size", "Size"]];
@@ -51,7 +66,7 @@ export function CommandBar(p: Props) {
           <MenuList>
             <MenuItem icon={<FolderAdd20Regular />} secondaryContent="Ctrl+Shift+N" onClick={p.onNewFolder}>Folder</MenuItem>
             <MenuDivider />
-            <MenuItem icon={<DocumentAdd20Regular />} onClick={p.onNewFile}>Text Document</MenuItem>
+            <NewItems onNewKind={p.onNewKind} />
           </MenuList>
         </MenuPopover>
       </Menu>
@@ -98,8 +113,12 @@ export function CommandBar(p: Props) {
         </MenuTrigger>
         <MenuPopover>
           <MenuList>
-            <MenuItemRadio name="view" value="icons" icon={<Grid20Regular />}>Large icons</MenuItemRadio>
-            <MenuItemRadio name="view" value="details" icon={<TextBulletListLtr20Regular />}>Details</MenuItemRadio>
+            {VIEW_ORDER.map((v) => (
+              <MenuItemRadio key={v} name="view" value={v}
+                icon={v === "details" ? <TextBulletListLtr20Regular /> : v === "list" || v === "small" ? <AppsList20Regular /> : <Grid20Regular />}>
+                {VIEW_LABELS[v]}
+              </MenuItemRadio>
+            ))}
             <MenuDivider />
             <MenuGroupHeader>Show</MenuGroupHeader>
             <MenuItemCheckbox name="show" value="hidden" icon={<Eye20Regular />}>Hidden items</MenuItemCheckbox>
@@ -115,13 +134,20 @@ export function CommandBar(p: Props) {
           <MenuList>
             <MenuItem icon={<ArrowUndo20Regular />} secondaryContent="Ctrl+Z" disabled={!p.canUndo} onClick={p.onUndo}>Undo</MenuItem>
             <MenuItem secondaryContent="Ctrl+A" onClick={p.onSelectAll}>Select all</MenuItem>
+            <MenuItem icon={<TabArrowLeft20Regular />} secondaryContent="Ctrl+Shift+T" disabled={!p.canReopenTab} onClick={p.onReopenTab}>Reopen closed tab</MenuItem>
+            <MenuDivider />
+            <MenuItem icon={<DocumentCopy20Regular />} disabled={!p.canScan} onClick={p.onDuplicates}>Find duplicate files…</MenuItem>
+            <MenuItem icon={<DataPie20Regular />} disabled={!p.canScan} onClick={p.onBigFiles}>What's taking up space…</MenuItem>
             <MenuDivider />
             <MenuItem icon={<Info20Regular />} secondaryContent="Alt+Enter" onClick={p.onProperties}>Properties</MenuItem>
+            <MenuItem icon={<ArrowSync20Regular />} onClick={p.onCheckUpdates}>Check for updates…</MenuItem>
+            <MenuItem icon={<Settings20Regular />} onClick={p.onOptions}>Options…</MenuItem>
           </MenuList>
         </MenuPopover>
       </Menu>
 
       <div className="cmd-spacer" />
+      <button className={"cmd" + (p.split ? " on" : "")} onClick={p.onToggleSplit} title={"Show two folders side by side (Ctrl+\\)"}><SplitVertical20Regular /><span>Split</span></button>
       <button className={"cmd" + (p.detailsOpen ? " on" : "")} onClick={p.onToggleDetails} title="Details pane (Alt+Shift+P)"><Info20Regular /><span>Details</span></button>
     </div>
   );

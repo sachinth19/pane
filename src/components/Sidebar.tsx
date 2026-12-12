@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Menu, MenuPopover, MenuList, MenuItem, MenuDivider } from "@fluentui/react-components";
 import type { PositioningVirtualElement } from "@fluentui/react-components";
 import {
   ChevronDown12Regular, ChevronRight12Regular, Laptop20Regular, Star20Regular, Open20Regular,
   TabAdd20Regular, StarAdd20Regular, StarDismiss20Regular, ArrowUp20Regular, ArrowDown20Regular,
-  ArrowEject20Regular,
+  ArrowEject20Regular, Broom20Regular,
 } from "@fluentui/react-icons";
+import { api } from "../api";
 import type { Location, Volume } from "../api";
 import { LocationIcon, FavoriteStar, DriveIcon } from "../fileIcons";
 import { baseName, THIS_PC } from "../format";
@@ -21,28 +22,103 @@ interface Props {
   onAddFavorite: (path: string) => void;
   onRemoveFavorite: (path: string) => void;
   onMoveFavorite: (path: string, delta: number) => void;
+  showHidden: boolean;
+  /** Remove .DS_Store and "._" files from a drive. */
+  onCleanDrive: (v: Volume) => void;
+}
+
+type RenderItem = (key: string, path: string, label: string, icon: React.ReactNode, favorite?: boolean, volume?: Volume, depth?: number, open?: boolean) => React.ReactNode;
+
+interface NodeProps {
+  k: string;
+  path: string;
+  label: string;
+  icon: React.ReactNode;
+  depth: number;
+  favorite: boolean;
+  volume?: Volume;
+  expanded: Set<string>;
+  showHidden: boolean;
+  renderItem: RenderItem;
+}
+
+/** One folder in the sidebar tree, with its subfolders underneath when expanded. */
+function TreeNode(n: NodeProps) {
+  const open = n.expanded.has(n.k);
+  const dirs = useSubfolders(n.path, open, n.showHidden);
+  return (
+    <>
+      {n.renderItem(n.k, n.path, n.label, n.icon, n.favorite, n.volume, n.depth, open)}
+      {open && dirs?.map((d) => (
+        <TreeNode key={n.k + ">" + d} k={n.k + ">" + d} path={d} label={baseName(d)} icon={<LocationIcon kind="favorite" />}
+          depth={n.depth + 1} favorite={false} expanded={n.expanded} showHidden={n.showHidden} renderItem={n.renderItem} />
+      ))}
+      {open && dirs?.length === 0 && <div className="nav-empty" style={{ paddingLeft: 40 + n.depth * 14 }}>No folders</div>}
+    </>
+  );
+}
+
+/** Subfolders of `path`, for the expandable tree. */
+function useSubfolders(path: string, open: boolean, showHidden: boolean) {
+  const [dirs, setDirs] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    api.listDir(path)
+      .then((list) => {
+        if (!alive) return;
+        setDirs(list
+          .filter((e) => e.is_dir && e.extension !== "app" && (showHidden || !e.hidden))
+          .map((e) => e.path)
+          .sort((a, b) => baseName(a).localeCompare(baseName(b), undefined, { numeric: true, sensitivity: "base" }))
+          .slice(0, 500));
+      })
+      .catch(() => { if (alive) setDirs([]); });
+    return () => { alive = false; };
+  }, [path, open, showHidden]);
+  return dirs;
 }
 
 interface Ctx { x: number; y: number; path: string; favorite: boolean; volume?: Volume }
 
-/** Navigation pane: Quick access, This PC (drives) and the user's Favourites. */
+/** Navigation pane: Quick access, This PC (Home, Applications, drives) and the user's Favourites. */
 export function Sidebar(p: Props) {
   const [quickOpen, setQuickOpen] = useState(true);
   const [pcOpen, setPcOpen] = useState(true);
   const [favOpen, setFavOpen] = useState(true);
   const [ctx, setCtx] = useState<Ctx | null>(null);
-  const quick = p.locations.filter((l) => l.kind !== "drive");
-  const item = (key: string, path: string, label: string, icon: React.ReactNode, favorite = false, volume?: Volume) => (
+  // Home and Applications sit under This PC, next to the drives.
+  const quick = p.locations.filter((l) => l.kind !== "drive" && l.kind !== "home" && l.kind !== "applications");
+  const pcPlaces = ["home", "applications"].flatMap((k) => p.locations.filter((l) => l.kind === k));
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const toggleOpen = (key: string) => setExpanded((s) => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n; });
+
+  /** A folder in the tree: click opens it, the small arrow shows its subfolders. */
+  const node = (key: string, path: string, label: string, icon: React.ReactNode, depth: number, favorite = false, volume?: Volume) => (
+    <TreeNode key={key} k={key} path={path} label={label} icon={icon} depth={depth} favorite={favorite} volume={volume}
+      expanded={expanded} showHidden={p.showHidden} renderItem={item} />
+  );
+
+  const item = (key: string, path: string, label: string, icon: React.ReactNode, favorite = false, volume?: Volume, depth = 0, open = false) => (
     <button
       key={key}
       className={"nav-item" + (path === p.current ? " selected" : "")}
       data-drop={path}
-      style={{ paddingLeft: 24 }}
+      style={{ paddingLeft: 8 + depth * 14 }}
       onClick={() => p.onNavigate(path)}
       onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); p.onOpenInNewTab(path); } }}
       onContextMenu={(e) => { e.preventDefault(); setCtx({ x: e.clientX, y: e.clientY, path, favorite, volume }); }}
       title={path}
     >
+      <span
+        className="nav-expand"
+        role="button"
+        title={open ? "Collapse" : "Show subfolders"}
+        onClick={(e) => { e.stopPropagation(); toggleOpen(key); }}
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        {open ? <ChevronDown12Regular /> : <ChevronRight12Regular />}
+      </span>
       {icon}
       <span>{label}</span>
       {volume?.ejectable && (
@@ -81,17 +157,18 @@ export function Sidebar(p: Props) {
   return (
     <nav className="sidebar">
       {group(quickOpen, () => setQuickOpen(!quickOpen), <Star20Regular style={{ color: "#E8B33C" }} />, "Quick access")}
-      {quickOpen && quick.map((l) => item(l.kind + l.path, l.path, l.name, <LocationIcon kind={l.kind} />))}
+      {quickOpen && quick.map((l) => node(l.kind + l.path, l.path, l.name, <LocationIcon kind={l.kind} />, 0))}
 
       <div className="nav-sep" />
 
       {group(pcOpen, () => setPcOpen(!pcOpen), <Laptop20Regular style={{ color: "#0067C0" }} />, "This PC", { path: THIS_PC })}
-      {pcOpen && p.volumes.map((v) => item("drive" + v.path, v.path, v.name, <DriveIcon kind={v.kind} />, false, v))}
+      {pcOpen && pcPlaces.map((l) => node(l.kind + l.path, l.path, l.name, <LocationIcon kind={l.kind} />, 0))}
+      {pcOpen && p.volumes.map((v) => node("drive" + v.path, v.path, v.name, <DriveIcon kind={v.kind} />, 0, false, v))}
 
       <div className="nav-sep" />
 
       {group(favOpen, () => setFavOpen(!favOpen), <FavoriteStar />, "Favourites", { fav: true })}
-      {favOpen && p.favorites.map((f) => item("fav" + f, f, baseName(f), <LocationIcon kind="favorite" />, true))}
+      {favOpen && p.favorites.map((f) => node("fav" + f, f, baseName(f), <LocationIcon kind="favorite" />, 0, true))}
       {favOpen && p.favorites.length === 0 && (
         <div className="nav-hint">Right-click a folder and choose <b>Add to Favourites</b>.</div>
       )}
@@ -114,11 +191,14 @@ export function Sidebar(p: Props) {
                   Add to Favourites
                 </MenuItem>
               )}
-              {ctx.volume?.ejectable && (
+              {ctx.volume && !ctx.volume.is_boot && (
                 <>
                   <MenuDivider />
-                  <MenuItem icon={<ArrowEject20Regular />} onClick={() => p.onEject(ctx.volume!)}>Eject</MenuItem>
+                  <MenuItem icon={<Broom20Regular />} onClick={() => p.onCleanDrive(ctx.volume!)}>Remove Mac clutter files…</MenuItem>
                 </>
+              )}
+              {ctx.volume?.ejectable && (
+                <MenuItem icon={<ArrowEject20Regular />} onClick={() => p.onEject(ctx.volume!)}>Eject</MenuItem>
               )}
             </MenuList>
           </MenuPopover>

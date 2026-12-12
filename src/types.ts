@@ -1,5 +1,10 @@
 export type SortKey = "name" | "modified" | "type" | "size" | "folder";
-export type ViewMode = "details" | "icons";
+/** View sizes, biggest first (the order Cmd/Ctrl + scroll steps through), like Windows. */
+export type ViewMode = "xl" | "large" | "medium" | "small" | "list" | "details";
+export const VIEW_ORDER: ViewMode[] = ["xl", "large", "medium", "small", "list", "details"];
+export const VIEW_LABELS: Record<ViewMode, string> = {
+  xl: "Extra large icons", large: "Large icons", medium: "Medium icons", small: "Small icons", list: "List", details: "Details",
+};
 
 export interface Tab {
   id: number;

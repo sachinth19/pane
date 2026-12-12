@@ -10,7 +10,7 @@ import {
 } from "@fluentui/react-icons";
 import type { FluentIcon } from "@fluentui/react-icons";
 import type { Location } from "./api";
-import { cachedIcon, getIcon } from "./api";
+import { cachedIcon, cachedTypeIcon, getIcon, getTypeIcon } from "./api";
 
 type IconDef = [FluentIcon, string];
 
@@ -48,7 +48,21 @@ add("plist ini conf cfg yaml yml toml env", [Settings20Regular, "#6B7280"]);
 add("pem crt cer p12", [Key20Regular, "#C19C00"]);
 add("app", [Apps20Regular, "#0063B1"]);
 
-export function FileIcon({ isDir, ext, size = 20 }: { isDir: boolean; ext: string; size?: number }) {
+/**
+ * File or folder icon. Pass `path` to show the real macOS icon when there is one: an app's own icon,
+ * or for documents the icon of their default app (Word for .docx, and so on).
+ */
+export function FileIcon({ isDir, ext, size = 20, path }: { isDir: boolean; ext: string; size?: number; path?: string }) {
+  const [src, setSrc] = useState<string | null | undefined>(() => (path ? cachedTypeIcon(path, isDir, ext) : null));
+  useEffect(() => {
+    if (!path) { setSrc(null); return; }
+    let alive = true;
+    const c = cachedTypeIcon(path, isDir, ext);
+    if (c !== undefined) setSrc(c);
+    else { setSrc(null); getTypeIcon(path, isDir, ext).then((v) => { if (alive) setSrc(v); }); }
+    return () => { alive = false; };
+  }, [path, isDir, ext]);
+  if (src) return <img className="sys-icon" src={src} width={size} height={size} alt="" draggable={false} style={{ width: size, height: size, flexShrink: 0, objectFit: "contain" }} />;
   const [Icon, color] = isDir && ext !== "app" ? FOLDER : BY_EXT[ext] ?? [Document20Regular, "#6B7280"];
   return <Icon style={{ color, fontSize: size, width: size, height: size, flexShrink: 0 }} />;
 }
@@ -61,6 +75,7 @@ const LOC: Record<Location["kind"] | "favorite", IconDef> = {
   pictures: [Image20Regular, "#0F7B9F"],
   music: [MusicNote220Regular, "#D13438"],
   videos: [Video20Regular, "#8E44AD"],
+  applications: [Apps20Regular, "#0063B1"],
   drive: [HardDrive20Regular, "#6B7280"],
   favorite: [Folder20Filled, "#E8B33C"],
 };
