@@ -5,6 +5,8 @@ import type { ViewMode } from "./types";
 export interface Settings {
   /** Open the same tabs as last time. */
   reopenTabs: boolean;
+  /** Deleting an app opens the Uninstall window, to remove its leftover files too. */
+  uninstallOnDelete: boolean;
   /** Work out folder sizes in Details view. */
   folderSizes: boolean;
   /** Each folder keeps its own view; otherwise every folder uses `defaultView`. */
@@ -15,7 +17,7 @@ export interface Settings {
 }
 
 const KEY = "pane.settings";
-const DEFAULTS: Settings = { reopenTabs: true, folderSizes: true, viewPerFolder: false, defaultView: "details", split: false };
+const DEFAULTS: Settings = { reopenTabs: true, uninstallOnDelete: true, folderSizes: true, viewPerFolder: false, defaultView: "details", split: false };
 
 function load(): Settings {
   try {

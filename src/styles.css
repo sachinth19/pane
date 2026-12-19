@@ -448,3 +448,24 @@ input { font: inherit; color: inherit; }
 [data-theme="dark"] .hljs-property { color: #ffa657; }
 [data-theme="dark"] .hljs-deletion { color: #ffdcd7; }
 .row-rest { align-self: stretch; }
+
+/* ---------- App uninstaller ---------- */
+.uninstall-title { display: flex; align-items: center; gap: 12px; }
+.uninstall-title > span:last-child { display: flex; flex-direction: column; }
+.uninstall-title small { font-size: 12px; font-weight: 400; }
+.uninstall-lead { margin: 0 0 10px; line-height: 18px; }
+.uninstall-note { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 6px; background: var(--hover-subtle); margin-bottom: 10px; }
+.uninstall-note.warn svg { color: #C19C00; flex-shrink: 0; }
+.uninstall-list { max-height: 360px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+.uninstall-row { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; border-bottom: 1px solid var(--border); cursor: default; }
+.uninstall-row:last-child { border-bottom: 0; }
+.uninstall-row:hover { background: var(--hover); }
+.uninstall-path { flex: 1; min-width: 0; display: flex; align-items: center; white-space: nowrap; }
+.uninstall-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; user-select: text; }
+.uninstall-tag { flex-shrink: 0; }
+.uninstall-place { width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uninstall-tag {
+  display: inline-flex; align-items: center; gap: 2px; margin-left: 8px; padding: 0 6px; border-radius: 8px;
+  font-size: 11px; line-height: 16px; background: var(--hover-subtle); color: var(--muted); vertical-align: 1px;
+}
+.uninstall-total { margin-top: 8px; }

@@ -35,6 +35,7 @@ import type { ScanMode } from "./components/ScanDialog";
 import { PromptDialog } from "./components/PromptDialog";
 import type { PromptAsk } from "./components/PromptDialog";
 import { SplitPane } from "./components/SplitPane";
+import { UninstallDialog } from "./components/UninstallDialog";
 
 let nextTabId = 1;
 
@@ -136,6 +137,7 @@ export default function App() {
   const [scan, setScan] = useState<{ mode: ScanMode; root: string } | null>(null);
   const [devApps, setDevApps] = useState({ vscode: false, iterm: false });
   const [busyNote, setBusyNote] = useState<string | null>(null);
+  const [uninstallApp, setUninstallApp] = useState<string | null>(null);
   // copy / move queue
   const queueRef = useRef<Job[]>([]);
   const runningRef = useRef(false);
@@ -324,6 +326,7 @@ export default function App() {
   }, [entries, searchResults, showHidden, sortKey, sortAsc, sortKey === "size" ? dirSizes : null]);
 
   const selectedEntries = visible.filter((e) => selected.has(e.path));
+  const isApp = selectedEntries.length === 1 && selectedEntries[0].is_dir && selectedEntries[0].extension === "app";
   const selectedPaths = selectedEntries.map((e) => e.path);
 
   // ---------- navigation ----------
@@ -445,6 +448,8 @@ export default function App() {
     await transfer(paths, path, mode === "cut");
   };
   const del = () => selectedPaths.length && guard(async () => {
+    // Deleting one app: offer to remove the files it left behind too (Options can turn this off).
+    if (settings.uninstallOnDelete && isApp) { setUninstallApp(selectedPaths[0]); return; }
     await api.trash(selectedPaths);
     setClipboard((c) => (c && c.paths.some((p) => selectedPaths.includes(p)) ? null : c));
     await refresh();
@@ -862,7 +867,7 @@ export default function App() {
   keyHandler.current = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement;
     if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || renaming || ctx || props || error || chooseFor
-      || optionsOpen || conflictAsk || promptAsk || confirmAsk || renameItems || scan) return;
+      || optionsOpen || conflictAsk || promptAsk || confirmAsk || renameItems || scan || uninstallApp) return;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
     // Items per row (icon views) and per column (List), measured from the layout on screen.
@@ -1138,6 +1143,8 @@ export default function App() {
         devApps={devApps}
         onOpenIn={openIn}
         isArchive={isArchive}
+        isApp={isApp}
+        onUninstall={() => setUninstallApp(selectedPaths[0])}
         onExtract={extractSelected}
         onCompress={compressSelected}
       />
@@ -1151,6 +1158,12 @@ export default function App() {
         onCancelAll={cancelAllTransfers}
       />
       <ConflictDialog ask={conflictAsk} onClose={() => setConflictAsk(null)} />
+      <UninstallDialog
+        app={uninstallApp}
+        home={home}
+        onClose={() => setUninstallApp(null)}
+        onDone={async (summary) => { setUninstallApp(null); setSelected(new Set()); await refresh(); setRefreshTick((t) => t + 1); setError(summary); }}
+      />
       <PromptDialog ask={promptAsk} onClose={() => setPromptAsk(null)} />
       <BatchRenameDialog items={renameItems} onClose={() => setRenameItems(null)} onApply={applyBatchRename} />
       <ScanDialog

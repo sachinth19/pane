@@ -54,7 +54,7 @@ struct FolderSize {
 }
 
 /// Total size of everything inside `path`, or None if `stop` became true.
-fn dir_size(path: &Path, stop: &dyn Fn() -> bool) -> Option<u64> {
+pub(crate) fn dir_size(path: &Path, stop: &dyn Fn() -> bool) -> Option<u64> {
     let mut total = 0u64;
     let mut stack = vec![path.to_path_buf()];
     let mut n = 0u32;

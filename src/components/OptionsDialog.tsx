@@ -48,6 +48,8 @@ export function OptionsDialog(p: Props) {
             <h3>General</h3>
             <Checkbox checked={s.reopenTabs} onChange={(_, d) => p.onChange({ reopenTabs: !!d.checked })} label="Reopen my tabs when Pane starts" />
             <Checkbox checked={s.folderSizes} onChange={(_, d) => p.onChange({ folderSizes: !!d.checked })} label="Show folder sizes in Details view" />
+            <Checkbox checked={s.uninstallOnDelete} onChange={(_, d) => p.onChange({ uninstallOnDelete: !!d.checked })}
+              label="When I delete an app, also find the files it left behind" />
             <Checkbox checked={s.viewPerFolder} onChange={(_, d) => p.onChange({ viewPerFolder: !!d.checked })}
               label="Remember a different view for each folder" />
             <div className="options-row">

@@ -6,7 +6,7 @@ import {
   DocumentCopy20Regular, AppsList20Regular, AppGeneric20Regular, TabAdd20Regular, StarAdd20Regular,
   StarDismiss20Regular, ArrowUndo20Regular, FolderOpen20Regular, WindowConsole20Regular, Code20Regular,
   FolderZip20Regular, ArrowExportUp20Regular, DocumentText20Regular, Table20Regular, SlideText20Regular,
-  TextDescription20Regular, AddCircle20Regular,
+  TextDescription20Regular, AddCircle20Regular, AppsListDetail20Regular,
 } from "@fluentui/react-icons";
 import type { AppInfo, NewFileKind } from "../api";
 import { AppIcon } from "../fileIcons";
@@ -51,6 +51,9 @@ interface Props {
   onOpenIn: (app: "terminal" | "iterm" | "vscode") => void;
   /** Exactly one archive (.zip, .rar, .7z, .tar…) is selected. */
   isArchive: boolean;
+  /** Exactly one app is selected. */
+  isApp: boolean;
+  onUninstall: () => void;
   onExtract: () => void;
   onCompress: () => void;
 }
@@ -144,6 +147,7 @@ export function ContextMenu(p: Props) {
             {p.inSearch && p.single && <MenuItem icon={<FolderOpen20Regular />} onClick={p.onOpenLocation}>Open file location</MenuItem>}
             {openWith}
             {p.isArchive && <MenuItem icon={<ArrowExportUp20Regular />} onClick={p.onExtract}>Extract here</MenuItem>}
+            {p.isApp && <MenuItem icon={<AppsListDetail20Regular />} onClick={p.onUninstall}>Uninstall…</MenuItem>}
             <MenuItem icon={<FolderZip20Regular />} onClick={p.onCompress}>Compress to ZIP file…</MenuItem>
             {p.single && <OpenIn devApps={p.devApps} onOpenIn={p.onOpenIn} />}
             {p.singleFolder && (

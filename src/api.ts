@@ -97,8 +97,32 @@ export const api = {
   dsStoreSettings: () => call<{ network: boolean; usb: boolean }>("ds_store_settings"),
   setDsStore: (network: boolean, usb: boolean) => call<void>("set_ds_store", { network, usb }),
   cleanMacClutter: (root: string) => call<number>("clean_mac_clutter", { root }),
+  scanApp: (path: string) => call<AppScan>("scan_app", { path }),
+  /** Moves the items to the Trash; returns [item, reason] for any that failed. */
+  uninstallApp: (paths: string[]) => call<[string, string][]>("uninstall_app", { paths }),
   readText: (path: string, max: number) => call<{ text: string; truncated: boolean; binary: boolean }>("read_text", { path, max }),
 };
+
+export interface Leftover {
+  path: string;
+  size: number;
+  place: string;
+  /** Carries the app's ID; otherwise only the name matched. */
+  by_id: boolean;
+  suggested: boolean;
+  needs_admin: boolean;
+}
+
+export interface AppScan {
+  path: string;
+  name: string;
+  bundle_id: string;
+  version: string;
+  size: number;
+  leftovers: Leftover[];
+  running: boolean;
+  protected: string | null;
+}
 
 export type ConflictChoice = "replace" | "skip" | "newer" | "keep";
 export type NewFileKind = "txt" | "md" | "rtf" | "docx" | "xlsx" | "pptx";
@@ -295,6 +319,7 @@ function mk(dir: string, name: string, isDir: boolean, size = 0, ago = 1): Entry
 function seed() {
   mockFs["/"] = [mk("/", "Users", true), mk("/", "Applications", true), mk("/", "Library", true)];
   mockFs["/Users"] = [mk("/Users", "you", true)];
+  mockFs["/Applications"] = ["Slack.app", "Visual Studio Code.app", "Safari.app"].map((n) => ({ ...mk("/Applications", n, true, 0, 5), extension: "app" }));
   mockFs[HOME] = ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"].map((n, i) =>
     mk(HOME, n, true, 0, i + 1));
   mockFs[HOME + "/Documents"] = [
@@ -398,6 +423,20 @@ async function mock(cmd: string, a: Record<string, any> = {}): Promise<unknown> 
       return { pairs, failed: [] };
     }
     case "find_conflicts": return [];
+    case "scan_app": {
+      const lib = HOME + "/Library";
+      return {
+        path: String(a?.path), name: "Slack", bundle_id: "com.tinyspeck.slackmacgap", version: "4.41.105", size: 512_000_000, running: false, protected: null,
+        leftovers: [
+          { path: lib + "/Application Support/Slack", size: 1_240_000_000, place: "Application Support", by_id: false, suggested: true, needs_admin: false },
+          { path: lib + "/Caches/com.tinyspeck.slackmacgap", size: 84_000_000, place: "Caches", by_id: true, suggested: true, needs_admin: false },
+          { path: lib + "/Containers/com.tinyspeck.slackmacgap", size: 2_100_000, place: "Containers", by_id: true, suggested: true, needs_admin: false },
+          { path: lib + "/Preferences/com.tinyspeck.slackmacgap.plist", size: 4_096, place: "Preferences", by_id: true, suggested: true, needs_admin: false },
+          { path: lib + "/Saved Application State/com.tinyspeck.slackmacgap.savedState", size: 12_000, place: "Saved Application State", by_id: true, suggested: true, needs_admin: false },
+          { path: "/Library/LaunchDaemons/com.tinyspeck.slackmacgap.helper.plist", size: 900, place: "LaunchDaemons", by_id: true, suggested: true, needs_admin: true },
+        ],
+      };
+    }
     case "dev_apps": return { vscode: true, iterm: false };
     case "ds_store_settings": return { network: false, usb: false };
     case "all_apps": return ["Calculator", "Chess", "Google Chrome", "Preview", "QuickTime Player", "Safari", "TextEdit", "Visual Studio Code", "VLC"]

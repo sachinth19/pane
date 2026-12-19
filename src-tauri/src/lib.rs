@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, Runtime, State};
 #[cfg(target_os = "macos")]
 mod drag_out;
 mod extras;
+mod uninstall;
 
 // ---------- Types sent to the UI ----------
 
@@ -1395,7 +1396,9 @@ pub fn run() {
             extras::ds_store_settings,
             extras::set_ds_store,
             extras::clean_mac_clutter,
-            extras::read_text
+            extras::read_text,
+            uninstall::scan_app,
+            uninstall::uninstall_app
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pane");

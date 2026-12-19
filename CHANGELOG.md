@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- **Uninstall apps completely**: right-click an app → **Uninstall…**. Pane finds the files the app left in your Library (support files, caches, preferences, containers, saved state, logs, login items and helpers), shows their sizes, and moves the ones you tick to the Trash, so everything can be put back
+- Deleting an app now opens the same window, so its leftovers don't pile up (Options → turn off "When I delete an app, also find the files it left behind")
+- Untick the app itself to **reset** it instead: its settings and caches go, the app stays
+- Built-in macOS apps are protected, files found only by name are marked so you can check them, and items in the Mac's shared Library ask for your password
+
 ## 0.5.0
 
 **Things Finder doesn't do**

@@ -51,6 +51,7 @@ whether Pane may access it — click **Allow**. To allow everything at once, add
 - **Batch rename** with a live preview
 - **Reopen tabs** at launch and **reopen closed tabs** (Ctrl+Shift+T)
 - **Folder tree** in the sidebar
+- **Uninstall apps completely**, leftover files and all (or reset an app)
 - **Find duplicate files** and **What's taking up space**
 - **Stop .DS_Store files** on network and USB drives, and remove them from a drive
 - **Text and code previews** with syntax colours
