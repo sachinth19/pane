@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.5
+
+- **Smoother search results**: dropping a file back onto a search page no longer tries to move it to the top folder (and no longer asks Replace or skip). Like Windows, empty space in search results isn't a place to drop; folders in the results and the sidebar still are
+- After moving, copying or deleting during a search, the results update in one step instead of emptying and filling up again
+
 ## 0.7.4
 
 - **Menus always fit**: right-click menus, submenus and toolbar menus open above or beside the pointer when there isn't room below, and scroll when they're taller than the window, instead of being cut off

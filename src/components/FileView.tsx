@@ -258,8 +258,10 @@ export function FileView(p: Props) {
     onDoubleClick: () => p.onOpen(e),
     onContextMenu: (ev: React.MouseEvent) => p.onContextMenu(ev, e),
   });
+  // Search results come from many folders, so empty space there isn't a place to drop (like Windows).
+  const bgDrop = p.searchRoot == null ? { "data-drop": p.currentPath } : {};
   const background = {
-    "data-drop": p.currentPath,
+    ...bgDrop,
     onMouseDown: (e: React.MouseEvent) => { if (e.target === e.currentTarget && e.button === 0) startMarquee(e); },
     onContextMenu: (e: React.MouseEvent) => { if (e.target === e.currentTarget) p.onContextMenu(e, null); },
   };
@@ -284,7 +286,7 @@ export function FileView(p: Props) {
   }
 
   return (
-    <div className="file-area details-view" data-drop={p.currentPath} onContextMenu={background.onContextMenu}>
+    <div className="file-area details-view" {...bgDrop} onContextMenu={background.onContextMenu}>
       <div className="details-header" style={{ gridTemplateColumns: grid }}>
         {cols.map((c, i) => (
           <div key={c.key} className={"col-head" + (c.align === "right" ? " right" : "")} onClick={() => p.onSort(c.key)}>

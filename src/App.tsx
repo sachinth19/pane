@@ -363,6 +363,7 @@ export default function App() {
     let cancel: (() => void) | null = null;
     let alive = true;
     let fresh = true;
+    const pending: Entry[] = [];
     const t = window.setTimeout(() => {
       if (!again) { setSearchResults([]); setSelected(new Set()); }
       setSearchBusy(true);
@@ -376,7 +377,12 @@ export default function App() {
         return;
       }
       cancel = startSearch(path, q, showHidden, (items, done, truncated) => {
-        if (items.length || (done && fresh)) {
+        if (again) {
+          // Re-running the same search after a change: collect quietly, then swap the list in one go,
+          // so it doesn't shrink and fill up again.
+          pending.push(...items);
+          if (done) setSearchResults(pending);
+        } else if (items.length || (done && fresh)) {
           const first = fresh;
           fresh = false;
           setSearchResults((r) => (first ? items : [...(r ?? []), ...items]));
@@ -986,8 +992,9 @@ export default function App() {
   };
 
   // ---------- drag and drop ----------
-  const dragApi = useRef({ dropInto, addFavorite, refresh, entries: visible, path });
-  dragApi.current = { dropInto, addFavorite, refresh, entries: visible, path };
+  const searching = searchResults != null || path.startsWith(TAG_PREFIX);
+  const dragApi = useRef({ dropInto, addFavorite, refresh, entries: visible, path, searching });
+  dragApi.current = { dropInto, addFavorite, refresh, entries: visible, path, searching };
 
   /** An item being dragged, from either side of split view. */
   const findEntry = (p: string) => dragApi.current.entries.find((x) => x.path === p) ?? splitEntries.current.find((x) => x.path === p);
@@ -1134,6 +1141,7 @@ export default function App() {
       } else if (pl.type === "drop") {
         const t = findTarget(x, y, pl.paths);
         highlight(null);
+        if (!t.dest && !t.fav && dragApi.current.searching) return; // empty space in search results
         const dest = t.dest ?? dragApi.current.path;
         if (dest === THIS_PC) return;
         if (t.fav) { pl.paths.forEach((p) => dragApi.current.addFavorite(p)); return; }
