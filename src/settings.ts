@@ -18,12 +18,14 @@ export interface Settings {
   theme: "system" | "light" | "dark";
   /** See-through window with the desktop blurred behind it. */
   glass: boolean;
-  /** How solid Pane's panels are in glass mode: 0.3 (very clear) to 0.9 (almost solid). */
+  /** How solid Pane's panels are in glass mode: 0.2 (very clear) to 0.9 (almost solid). */
   glassAlpha: number;
+  /** Frosted: the desktop is blurred behind Pane. Clear: no blur, like a see-through Terminal. */
+  glassBlur: "frosted" | "clear";
 }
 
 const KEY = "pane.settings";
-const DEFAULTS: Settings = { reopenTabs: true, uninstallOnDelete: true, folderSizes: true, viewPerFolder: false, defaultView: "details", split: false, theme: "system", glass: false, glassAlpha: 0.6 };
+const DEFAULTS: Settings = { reopenTabs: true, uninstallOnDelete: true, folderSizes: true, viewPerFolder: false, defaultView: "details", split: false, theme: "system", glass: false, glassAlpha: 0.5, glassBlur: "frosted" };
 
 /** Settings as saved; also used by the window frame for the theme before the app starts. */
 export function loadSettings(): Settings { return load(); }

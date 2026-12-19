@@ -9,13 +9,15 @@ import type { Settings } from "./settings";
 import "./styles.css";
 
 /** Puts the macOS frosted-glass material behind the window, or takes it away. */
-async function applyWindowLook(theme: Settings["theme"], glass: boolean) {
+async function applyWindowLook(theme: Settings["theme"], glass: boolean, blur: Settings["glassBlur"]) {
   if (!inTauri) return;
   const w = getCurrentWindow();
   try {
     // A fixed theme also makes the glass material light or dark to match.
     await w.setTheme(theme === "system" ? null : theme);
-    if (glass) await w.setEffects({ effects: [Effect.UnderWindowBackground], state: EffectState.Active, radius: 10 });
+    // The sidebar material is one of the clearest frosted ones macOS has; "clear" uses none,
+    // so the desktop shows straight through the tinted panels.
+    if (glass && blur === "frosted") await w.setEffects({ effects: [Effect.Sidebar], state: EffectState.Active, radius: 10 });
     else await w.clearEffects();
   } catch (e) {
     console.error("window look", e);
@@ -39,9 +41,9 @@ function Root() {
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
     if (s.glass) root.dataset.glass = "1"; else delete root.dataset.glass;
-    root.style.setProperty("--glass", String(Math.min(0.95, Math.max(0.2, s.glassAlpha))));
+    root.style.setProperty("--glass", String(Math.min(0.95, Math.max(0.1, s.glassAlpha))));
   }, [dark, s.glass, s.glassAlpha]);
-  useEffect(() => { applyWindowLook(s.theme, s.glass); }, [s.theme, s.glass]);
+  useEffect(() => { applyWindowLook(s.theme, s.glass, s.glassBlur ?? "frosted"); }, [s.theme, s.glass, s.glassBlur]);
   return (
     <FluentProvider theme={dark ? webDarkTheme : webLightTheme} className="provider">
       <App />

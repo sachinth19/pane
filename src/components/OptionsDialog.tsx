@@ -58,8 +58,17 @@ export function OptionsDialog(p: Props) {
               label="Glass: see your desktop, blurred, through Pane" />
             {s.glass && (
               <div className="options-row">
-                <Label htmlFor="opt-glass">Clear</Label>
-                <Slider id="opt-glass" min={20} max={90} step={5} value={Math.round(s.glassAlpha * 100)}
+                <Label htmlFor="opt-blur">Behind Pane:</Label>
+                <Select id="opt-blur" value={s.glassBlur ?? "frosted"} onChange={(_, d) => p.onChange({ glassBlur: d.value as Settings["glassBlur"] })}>
+                  <option value="frosted">Frosted (desktop blurred)</option>
+                  <option value="clear">Clear (no blur)</option>
+                </Select>
+              </div>
+            )}
+            {s.glass && (
+              <div className="options-row">
+                <Label htmlFor="opt-glass">See-through</Label>
+                <Slider id="opt-glass" min={10} max={90} step={5} value={Math.round(s.glassAlpha * 100)}
                   onChange={(_, d) => p.onChange({ glassAlpha: d.value / 100 })} style={{ flex: 1 }} />
                 <Label htmlFor="opt-glass">Solid</Label>
               </div>
