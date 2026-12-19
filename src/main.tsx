@@ -14,10 +14,12 @@ async function applyWindowLook(theme: Settings["theme"], glass: boolean, blur: S
   const w = getCurrentWindow();
   try {
     // A fixed theme also makes the glass material light or dark to match.
-    await w.setTheme(theme === "system" ? null : theme);
+    await w.setTheme(theme === "system" ? null : theme === "light" ? "light" : "dark");
     // The sidebar material is one of the clearest frosted ones macOS has; "clear" uses none,
     // so the desktop shows straight through the tinted panels.
-    if (glass && blur === "frosted") await w.setEffects({ effects: [Effect.Sidebar], state: EffectState.Active, radius: 10 });
+    // Black uses the darker, smoky HUD material instead.
+    const material = theme === "black" ? Effect.HudWindow : Effect.Sidebar;
+    if (glass && blur === "frosted") await w.setEffects({ effects: [material], state: EffectState.Active, radius: 10 });
     else await w.clearEffects();
   } catch (e) {
     console.error("window look", e);
@@ -36,13 +38,14 @@ function Root() {
     window.addEventListener(SETTINGS_EVENT, onSettings);
     return () => { mq.removeEventListener("change", on); window.removeEventListener(SETTINGS_EVENT, onSettings); };
   }, []);
-  const dark = s.theme === "dark" || (s.theme === "system" && systemDark);
+  const dark = s.theme === "dark" || s.theme === "black" || (s.theme === "system" && systemDark);
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
     if (s.glass) root.dataset.glass = "1"; else delete root.dataset.glass;
+    if (s.theme === "black") root.dataset.tint = "black"; else delete root.dataset.tint;
     root.style.setProperty("--glass", String(Math.min(0.95, Math.max(0.1, s.glassAlpha))));
-  }, [dark, s.glass, s.glassAlpha]);
+  }, [dark, s.glass, s.glassAlpha, s.theme]);
   useEffect(() => { applyWindowLook(s.theme, s.glass, s.glassBlur ?? "frosted"); }, [s.theme, s.glass, s.glassBlur]);
   return (
     <FluentProvider theme={dark ? webDarkTheme : webLightTheme} className="provider">

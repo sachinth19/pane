@@ -6,7 +6,7 @@
 - Deleting an app now opens the same window, so its leftovers don't pile up (Options → turn off "When I delete an app, also find the files it left behind")
 - Untick the app itself to **reset** it instead: its settings and caches go, the app stays
 - **Glass look**: Options → Appearance → Glass makes Pane see-through with your desktop blurred behind it, light or dark, with a slider from clear to solid
-- **Light / Dark / Match macOS** colours in Options
+- **Light / Dark / Black / Match macOS** colours in Options. Black uses true black instead of grey, and with Glass it becomes a smoky see-through black
 - Built-in macOS apps are protected, files found only by name are marked so you can check them, and items in the Mac's shared Library ask for your password
 
 ## 0.5.0

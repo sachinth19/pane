@@ -14,8 +14,8 @@ export interface Settings {
   defaultView: ViewMode;
   /** Show two folders side by side. */
   split: boolean;
-  /** Light, dark, or whatever macOS uses. */
-  theme: "system" | "light" | "dark";
+  /** Light, dark, black (dark with pure black instead of grey), or whatever macOS uses. */
+  theme: "system" | "light" | "dark" | "black";
   /** See-through window with the desktop blurred behind it. */
   glass: boolean;
   /** How solid Pane's panels are in glass mode: 0.2 (very clear) to 0.9 (almost solid). */

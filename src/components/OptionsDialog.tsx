@@ -52,6 +52,7 @@ export function OptionsDialog(p: Props) {
                 <option value="system">Match macOS</option>
                 <option value="light">Light</option>
                 <option value="dark">Dark</option>
+                <option value="black">Black</option>
               </Select>
             </div>
             <Checkbox checked={s.glass} onChange={(_, d) => p.onChange({ glass: !!d.checked })}
