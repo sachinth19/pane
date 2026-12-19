@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.3
+
+- **Tabs stay exactly as you left them**: coming back to a tab shows the same search results straight away (no new search), with the same items selected and the same scroll position
+- Dragging a file and dropping it back no longer reloads the folder or restarts the search
+- The blue drop outline no longer gets stuck around the file list after a drag; any click clears it
+- After copying, moving or renaming during a search, the results update in place instead of flashing empty
+
 ## 0.7.2
 
 - **Tabs keep their search**: switch to another tab and back, and your search, filters and selection are still there. Back and Forward bring them back too, like Windows Explorer

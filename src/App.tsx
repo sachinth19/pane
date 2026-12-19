@@ -74,6 +74,7 @@ interface Job { paths: string[]; dest: string; move: boolean; policy?: Record<st
 const jobLabel = (j: Job) =>
   `${j.move ? "Move" : "Copy"} ${j.paths.length === 1 ? baseName(j.paths[0]) : `${j.paths.length} items`} to ${baseName(j.dest)}`;
 
+const searchKey = (q: string, path: string, hidden: boolean, contents: boolean) => `${path}\u0000${q}\u0000${hidden}\u0000${contents}`;
 const IMAGE_EXT = new Set("jpg jpeg png heic heif tiff tif gif bmp webp".split(" "));
 const MEDIA_EXT = new Set("jpg jpeg png heic heif tiff tif gif bmp webp svg psd raw mp4 mov m4v mkv avi webm mp3 m4a wav aac flac aiff ogg".split(" "));
 
@@ -252,7 +253,8 @@ export default function App() {
     try {
       const list = dir.startsWith(TAG_PREFIX) ? await api.taggedFiles(dir.slice(TAG_PREFIX.length)) : await api.listDir(dir);
       if (seq !== loadSeq.current) return;
-      setEntries(list);
+      const sig = (l: Entry[]) => l.map((e) => `${e.path}|${e.size}|${e.modified}|${e.hidden}|${(e.tags ?? []).map((t) => t.name).join(",")}`).join("\n");
+      setEntries((old) => (old.length === list.length && sig(old) === sig(list) ? old : list));
       setLoadError(null);
       if (restoreSel.current && !selectPath) {
         const have = new Set(list.map((e) => e.path));
@@ -273,9 +275,22 @@ export default function App() {
 
   // Each tab remembers its search, filters and selection for the folders it has shown, so switching
   // tabs or going Back returns to the same view (like Windows Explorer).
-  const viewLive = useRef({ search, filters, filtersOpen, selected });
-  viewLive.current = { search, filters, filtersOpen, selected };
-  const viewMemo = useRef(new Map<string, { search: string; filters: SearchFilters; filtersOpen: boolean; selected: string[] }>());
+  const viewLive = useRef({ search, filters, filtersOpen, selected, searchResults, searchTruncated, searchBusy, showHidden });
+  viewLive.current = { search, filters, filtersOpen, selected, searchResults, searchTruncated, searchBusy, showHidden };
+  type ViewMemo = { search: string; filters: SearchFilters; filtersOpen: boolean; selected: string[]; scroll: number;
+    results: Entry[] | null; truncated: boolean; key: string };
+  const viewMemo = useRef(new Map<string, ViewMemo>());
+  /** A search restored from memory: the search effect keeps these results instead of searching again. */
+  const keepSearch = useRef<string | null>(null);
+  const restoreScroll = useRef<number | null>(null);
+  /** How far the main list is scrolled; kept as you scroll, since it's gone by the time a tab switch is noticed. */
+  const lastScroll = useRef(0);
+  useEffect(() => {
+    const onScroll = (e: Event) => { if (e.target === mainScroller()) lastScroll.current = (e.target as HTMLElement).scrollTop; };
+    document.addEventListener("scroll", onScroll, true);
+    return () => document.removeEventListener("scroll", onScroll, true);
+  }, []);
+  const mainScroller = () => document.querySelector<HTMLElement>(".content-col .details-body") ?? document.querySelector<HTMLElement>(".content-col > .file-area");
   const shown = useRef<{ tab: number; path: string } | null>(null);
   const historyNav = useRef(false);
   const restoreSel = useRef<string[] | null>(null);
@@ -288,12 +303,21 @@ export default function App() {
     const prev = shown.current;
     if (prev && (prev.tab !== activeId || prev.path !== path)) {
       const l = viewLive.current;
-      viewMemo.current.set(`${prev.tab}|${prev.path}`, { search: l.search, filters: l.filters, filtersOpen: l.filtersOpen, selected: [...l.selected] });
+      const q = l.search.trim();
+      viewMemo.current.set(`${prev.tab}|${prev.path}`, {
+        search: l.search, filters: l.filters, filtersOpen: l.filtersOpen, selected: [...l.selected],
+        scroll: lastScroll.current,
+        // Finished results are kept as they were; a search still running is simply run again.
+        results: q && l.searchResults && !l.searchBusy ? l.searchResults : null,
+        truncated: l.searchTruncated,
+        key: searchKey(q, prev.path, l.showHidden, l.filters.contents),
+      });
     }
     const switchedTab = !!prev && prev.tab !== activeId;
     const memo = (switchedTab || historyNav.current) ? viewMemo.current.get(`${activeId}|${path}`) : undefined;
     historyNav.current = false;
     shown.current = { tab: activeId, path };
+    lastScroll.current = 0;
     setSelected(new Set());
     setAnchor(null);
     setFocusIdx(null);
@@ -305,8 +329,16 @@ export default function App() {
     if (ps && ps.root === path) { setSearch(ps.query); setFilters(ps.filters); setFiltersOpen(true); }
     else if (memo) {
       setSearch(memo.search); setFilters(memo.filters); setFiltersOpen(memo.filtersOpen);
-      restoreSel.current = memo.selected.length ? memo.selected : null;
-      restoreForSearch.current = !!memo.search.trim();
+      restoreScroll.current = memo.scroll;
+      if (memo.results) {
+        // Same results, same selection, no new search.
+        keepSearch.current = memo.key;
+        setSearchResults(memo.results); setSearchTruncated(memo.truncated); setSearchBusy(false);
+        setSelected(new Set(memo.selected));
+      } else {
+        restoreSel.current = memo.selected.length ? memo.selected : null;
+        restoreForSearch.current = !!memo.search.trim();
+      }
     }
     else { setSearch(""); if (!filtersOpen) setFilters(NO_FILTERS); }
     addRecent(path);
@@ -315,17 +347,26 @@ export default function App() {
     pendingSelect.current = null;
   }, [path, activeId, load]);
 
+  const lastSearch = useRef("");
   // Search the current folder and every subfolder (like Windows Explorer), streaming results in.
   useEffect(() => {
     const q = search.trim();
-    if (!q || !path || isVirtual(path)) { setSearchResults(null); setSearchBusy(false); setSearchTruncated(false); return; }
+    // (a search being restored arrives on the next render; don't wipe its results meanwhile)
+    if ((!q || !path || isVirtual(path)) && keepSearch.current) return;
+    if (!q || !path || isVirtual(path)) { setSearchResults(null); setSearchBusy(false); setSearchTruncated(false); lastSearch.current = ""; return; }
+    const key = searchKey(q, path, showHidden, filters.contents);
+    if (keepSearch.current === key) { keepSearch.current = null; lastSearch.current = key; return; }
+    keepSearch.current = null;
+    // The same search run again after a change: keep showing the old results until the new ones arrive.
+    const again = lastSearch.current === key;
+    lastSearch.current = key;
     let cancel: (() => void) | null = null;
     let alive = true;
+    let fresh = true;
     const t = window.setTimeout(() => {
-      setSearchResults([]);
+      if (!again) { setSearchResults([]); setSelected(new Set()); }
       setSearchBusy(true);
       setSearchTruncated(false);
-      setSelected(new Set());
       if (filters.contents) {
         // Inside files too, with Spotlight (like Finder's search).
         api.spotlightSearch(path, q)
@@ -335,7 +376,11 @@ export default function App() {
         return;
       }
       cancel = startSearch(path, q, showHidden, (items, done, truncated) => {
-        if (items.length) setSearchResults((r) => [...(r ?? []), ...items]);
+        if (items.length || (done && fresh)) {
+          const first = fresh;
+          fresh = false;
+          setSearchResults((r) => (first ? items : [...(r ?? []), ...items]));
+        }
         if (done) {
           setSearchBusy(false); setSearchTruncated(truncated);
           const want = restoreSel.current;
@@ -780,6 +825,14 @@ export default function App() {
     navigate(sv.root);
   };
 
+  // Put the list back where it was scrolled to, once there is something to scroll.
+  useEffect(() => {
+    const y = restoreScroll.current;
+    if (y == null || !visible.length) return;
+    restoreScroll.current = null;
+    requestAnimationFrame(() => { const el = mainScroller(); if (el) el.scrollTop = y; });
+  }, [visible]);
+
   // ---------- picture sizes and running times for the extra columns ----------
   const wantMedia = view === "details" && (settings.columns.includes("dimensions") || settings.columns.includes("duration"));
   useEffect(() => {
@@ -1001,7 +1054,7 @@ export default function App() {
     const onUp = (e: MouseEvent) => {
       const d = drag.current;
       drag.current = null;
-      if (!d) return;
+      if (!d) { highlight(null); return; }
       if (!d.active) {
         if (d.singleOnUp) setSelected(new Set([d.singleOnUp])); // plain click inside a multi-selection
         return;
@@ -1025,10 +1078,14 @@ export default function App() {
       const d = drag.current;
       if (d?.active && inTauri && e.buttons & 1) dragOut(d.paths, e.metaKey);
     };
+    // Any click clears a drop outline that outlived its drag.
+    const onDown = () => { if (!drag.current?.active) highlight(null); };
+    window.addEventListener("mousedown", onDown, true);
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
     document.documentElement.addEventListener("mouseleave", onLeave);
     return () => {
+      window.removeEventListener("mousedown", onDown, true);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
       document.documentElement.removeEventListener("mouseleave", onLeave);
@@ -1039,8 +1096,13 @@ export default function App() {
   useEffect(() => {
     if (!inTauri) return;
     const un = listen<boolean>("drag-out-ended", (ev) => {
+      highlight(null);
       window.setTimeout(() => { nativeOut.current = null; }, 300);
-      if (ev.payload) dragApi.current.refresh();
+      const out = nativeOut.current;
+      if (ev.payload && out) {
+        // Dropped back onto Pane or a copy elsewhere: nothing changed here, so don't reload.
+        Promise.all(out.map((p) => api.pathExists(p))).then((exist) => { if (exist.some((x) => !x)) dragApi.current.refresh(); });
+      }
     });
     return () => { un.then((f) => f()); };
   }, []);
@@ -1048,8 +1110,13 @@ export default function App() {
   // Files dragged in from Finder or other apps are copied into the folder under the pointer.
   useEffect(() => {
     if (!inTauri) return;
+    // macOS keeps sending "over" while a drag is above the window; if they stop without a drop or
+    // leave (it happens when a drag ends elsewhere), clear the outline instead of leaving it stuck.
+    let stale = 0;
     const un = getCurrentWebview().onDragDropEvent((ev) => {
       const pl = ev.payload;
+      window.clearTimeout(stale);
+      if (pl.type === "over" || pl.type === "enter") stale = window.setTimeout(() => highlight(null), 600);
       const pos = "position" in pl ? pl.position : null;
       const x = pos ? pos.x / window.devicePixelRatio : 0, y = pos ? pos.y / window.devicePixelRatio : 0;
       if (pl.type === "over" || pl.type === "enter") {
