@@ -10,6 +10,11 @@ import {
   DocumentCopy20Regular, DataPie20Regular, ArrowSync20Regular, Settings20Regular, TabArrowLeft20Regular,
 } from "@fluentui/react-icons";
 import { NewItems } from "./ContextMenu";
+import {
+  WindowConsole20Regular, Filter20Regular, LayerDiagonal20Regular, Broom20Regular, Globe20Regular, Search20Regular,
+  ColumnTriple20Regular,
+} from "@fluentui/react-icons";
+import type { ExtraColumn } from "../settings";
 import type { NewFileKind } from "../api";
 import type { SortKey, ViewMode } from "../types";
 import { VIEW_ORDER, VIEW_LABELS } from "../types";
@@ -50,7 +55,19 @@ interface Props {
   onBigFiles: () => void;
   onCheckUpdates: () => void;
   onOptions: () => void;
+  terminal: boolean;
+  onToggleTerminal: () => void;
+  filters: boolean;
+  onToggleFilters: () => void;
+  onOrganise: () => void;
+  onOrphans: () => void;
+  onConnect: () => void;
+  onPalette: () => void;
+  columns: ExtraColumn[];
+  onToggleColumn: (c: ExtraColumn) => void;
 }
+
+const EXTRA: [ExtraColumn, string][] = [["created", "Date created"], ["tags", "Tags"], ["dimensions", "Dimensions"], ["duration", "Length"]];
 
 const SORTS: [SortKey, string][] = [["name", "Name"], ["modified", "Date modified"], ["type", "Type"], ["size", "Size"]];
 
@@ -102,10 +119,14 @@ export function CommandBar(p: Props) {
       </Menu>
 
       <Menu
-        checkedValues={{ view: [p.view], show: p.showHidden ? ["hidden"] : [] }}
+        checkedValues={{ view: [p.view], show: p.showHidden ? ["hidden"] : [], cols: p.columns }}
         onCheckedValueChange={(_, d) => {
           if (d.name === "view") p.onView(d.checkedItems[0] as ViewMode);
-          else p.onToggleHidden();
+          else if (d.name === "cols") {
+            const now = d.checkedItems as ExtraColumn[];
+            const changed = EXTRA.map((e) => e[0]).find((c) => now.includes(c) !== p.columns.includes(c));
+            if (changed) p.onToggleColumn(changed);
+          } else p.onToggleHidden();
         }}
       >
         <MenuTrigger>
@@ -122,6 +143,9 @@ export function CommandBar(p: Props) {
             <MenuDivider />
             <MenuGroupHeader>Show</MenuGroupHeader>
             <MenuItemCheckbox name="show" value="hidden" icon={<Eye20Regular />}>Hidden items</MenuItemCheckbox>
+            <MenuDivider />
+            <MenuGroupHeader><ColumnTriple20Regular style={{ verticalAlign: -5, marginRight: 6 }} />Columns in Details view</MenuGroupHeader>
+            {EXTRA.map(([c, label]) => <MenuItemCheckbox key={c} name="cols" value={c}>{label}</MenuItemCheckbox>)}
           </MenuList>
         </MenuPopover>
       </Menu>
@@ -136,8 +160,13 @@ export function CommandBar(p: Props) {
             <MenuItem secondaryContent="Ctrl+A" onClick={p.onSelectAll}>Select all</MenuItem>
             <MenuItem icon={<TabArrowLeft20Regular />} secondaryContent="Ctrl+Shift+T" disabled={!p.canReopenTab} onClick={p.onReopenTab}>Reopen closed tab</MenuItem>
             <MenuDivider />
+            <MenuItem icon={<Search20Regular />} secondaryContent="Ctrl+K" onClick={p.onPalette}>Go to anything…</MenuItem>
+            <MenuItem icon={<Globe20Regular />} secondaryContent="Ctrl+Shift+K" onClick={p.onConnect}>Connect to server…</MenuItem>
+            <MenuDivider />
+            <MenuItem icon={<LayerDiagonal20Regular />} disabled={!p.canScan} onClick={p.onOrganise}>Organise this folder…</MenuItem>
             <MenuItem icon={<DocumentCopy20Regular />} disabled={!p.canScan} onClick={p.onDuplicates}>Find duplicate files…</MenuItem>
             <MenuItem icon={<DataPie20Regular />} disabled={!p.canScan} onClick={p.onBigFiles}>What's taking up space…</MenuItem>
+            <MenuItem icon={<Broom20Regular />} onClick={p.onOrphans}>Leftovers of deleted apps…</MenuItem>
             <MenuDivider />
             <MenuItem icon={<Info20Regular />} secondaryContent="Alt+Enter" onClick={p.onProperties}>Properties</MenuItem>
             <MenuItem icon={<ArrowSync20Regular />} onClick={p.onCheckUpdates}>Check for updates…</MenuItem>
@@ -147,6 +176,8 @@ export function CommandBar(p: Props) {
       </Menu>
 
       <div className="cmd-spacer" />
+      <button className={"cmd" + (p.filters ? " on" : "")} onClick={p.onToggleFilters} title="Filter by kind, size and date; search inside files"><Filter20Regular /><span>Filter</span></button>
+      <button className={"cmd" + (p.terminal ? " on" : "")} onClick={p.onToggleTerminal} title={"Terminal (Ctrl+`)"}><WindowConsole20Regular /><span>Terminal</span></button>
       <button className={"cmd" + (p.split ? " on" : "")} onClick={p.onToggleSplit} title={"Show two folders side by side (Ctrl+\\)"}><SplitVertical20Regular /><span>Split</span></button>
       <button className={"cmd" + (p.detailsOpen ? " on" : "")} onClick={p.onToggleDetails} title="Details pane (Alt+Shift+P)"><Info20Regular /><span>Details</span></button>
     </div>

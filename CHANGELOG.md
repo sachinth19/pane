@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.0
+
+**Faster to get around**
+- **Quick Look**: press Space to preview the selected files, like Finder. Press Space again to close it
+- **Open Pane from anywhere** with ⌥E (change or turn it off in Options). Closing the window keeps Pane ready in the background, and it can start hidden when you log in
+- **Go to anything (Ctrl+K / ⌘K)**: type to jump to a folder (favourites, recent folders, drives, folders here) or run any command. Typing a path like `~/Documents` goes straight there
+- **Terminal panel** at the bottom (Ctrl+`) that follows the folder you're in
+
+**Sharing and files**
+- **Share ▸** AirDrop, Messages, Mail or any other share option, from the right-click menu
+- **Send to ▸** Desktop (create shortcut), Compressed (zipped) folder, Mail recipient, Desktop, Documents or Downloads, like Windows
+- **Trash in the sidebar**: drop files on it to delete them, open it to **Put back** items where they came from, and **Empty Trash**
+- **Image ▸** rotate, flip, resize, convert HEIC to JPG or PNG (and back), and **remove location data** before you share a photo
+- **PDF tools**: combine PDFs, turn pictures into one PDF, and split a PDF into pages
+
+**Finding things**
+- **Search filters** by kind, size and date (Filter button), and **search inside files** with Spotlight
+- **Save searches** to the sidebar and open them again with one click
+- **More columns in Details view**: Date created, Tags, Dimensions (pictures) and Length (videos and audio). Pick them in View → Columns
+- **Tags**: the same coloured tags as Finder (right-click → Tags). Tags show as dots next to names, and the Tags section in the sidebar lists everything with a tag
+
+**Tidying up**
+- **Compare folders** in split view: see what's only on one side or newer on one side, and copy the newer files across
+- **Organise this folder** (⋯ menu): sort a messy Downloads folder into Pictures, Documents, Installers and so on, or into one folder per month, with a preview first
+- **Disk usage map**: What's taking up space now has a Map tab, a sunburst chart you can click into
+- **Leftovers of deleted apps** (⋯ menu): find files left behind by apps you already removed, and move them to the Trash
+- **Connect to server** (Ctrl+Shift+K): network drives (SMB, AFP, NFS), FTP and WebDAV, and SFTP if sshfs is installed
+
 ## 0.6.1
 
 - **Update window**: when a new version is out, Pane shows what's new with **Update now**, **Later** and **Skip this version**, a progress bar while it downloads, and **Restart now** when it's ready. ⋯ → Check for updates shows the result in the same window

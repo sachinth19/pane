@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronUp12Regular, ChevronDown12Regular } from "@fluentui/react-icons";
-import type { Entry } from "../api";
+import type { Entry, MediaInfo } from "../api";
+import type { ExtraColumn } from "../settings";
+import { tagHex } from "./ContextMenu";
 import type { SortKey, ViewMode } from "../types";
 import { VIEW_ORDER } from "../types";
 import { FileIcon } from "../fileIcons";
@@ -34,15 +36,39 @@ interface Props {
   dirSizes?: Map<string, number>;
   /** Narrow version for split view: no Type column. */
   compact?: boolean;
+  /** Extra columns chosen in View → Columns. */
+  extraCols?: ExtraColumn[];
+  /** Picture sizes and running times, for those columns. */
+  media?: Record<string, MediaInfo>;
 }
 
-const COLS: { key: SortKey; label: string; width: number; align?: "right"; searchOnly?: boolean }[] = [
+const COLS: { key: SortKey; label: string; width: number; align?: "right"; searchOnly?: boolean; extra?: boolean }[] = [
   { key: "name", label: "Name", width: 300 },
   { key: "folder", label: "Folder", width: 240, searchOnly: true },
   { key: "modified", label: "Date modified", width: 160 },
+  { key: "created", label: "Date created", width: 160, extra: true },
   { key: "type", label: "Type", width: 150 },
   { key: "size", label: "Size", width: 90, align: "right" },
+  { key: "tags", label: "Tags", width: 110, extra: true },
+  { key: "dimensions", label: "Dimensions", width: 110, extra: true },
+  { key: "duration", label: "Length", width: 80, align: "right", extra: true },
 ];
+
+/** 3725 s → "1:02:05", 75 s → "1:15". */
+export const clock = (s: number) => {
+  const t = Math.round(s), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
+};
+
+/** Coloured dots for an item's tags, after its name like Finder. */
+export function TagDots({ e }: { e: Entry }) {
+  if (!e.tags?.length) return null;
+  return (
+    <span className="tag-dots" title={e.tags.map((t) => t.name).join(", ")}>
+      {e.tags.slice(0, 4).map((t) => <span key={t.name} className="tag-dot" style={{ background: t.color ? tagHex(t.color) : "transparent", borderColor: t.color ? tagHex(t.color) : "var(--muted)" }} />)}
+    </span>
+  );
+}
 
 /** Picture box and icon size for each icon view, in pixels. */
 const TILE: Record<"xl" | "large" | "medium", { box: number; icon: number }> = {
@@ -97,7 +123,8 @@ interface Box { x: number; y: number; w: number; h: number }
 
 export function FileView(p: Props) {
   const [allWidths, setAllWidths] = useState<Record<string, number>>(() => Object.fromEntries(COLS.map((c) => [c.key, c.width])));
-  const cols = COLS.filter((c) => (!c.searchOnly || p.searchRoot != null) && !(p.compact && c.key === "type"));
+  const cols = COLS.filter((c) => (!c.searchOnly || p.searchRoot != null) && !(p.compact && c.key === "type")
+    && (!c.extra || (!p.compact && (p.extraCols ?? []).includes(c.key as ExtraColumn))));
   const widths = cols.map((c) => allWidths[c.key]);
   /** The element that scrolls: the drag-select box is drawn inside it. */
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -198,6 +225,23 @@ export function FileView(p: Props) {
 
   const grid = widths.map((w) => `${w}px`).join(" ") + " 1fr";
 
+  /** One cell of a Details row. */
+  const cell = (key: SortKey, e: Entry) => {
+    const m = p.media?.[e.path];
+    switch (key) {
+      case "name": return <div key={key} className="cell name-cell"><FileIcon isDir={e.is_dir} ext={e.extension} size={18} path={e.path} />{name(e)}{!(p.extraCols ?? []).includes("tags") && <TagDots e={e} />}</div>;
+      case "folder": return <div key={key} className="cell muted" title={e.path}>{relativeFolder(e.path, p.searchRoot ?? "")}</div>;
+      case "modified": return <div key={key} className="cell muted">{dateTime(e.modified)}</div>;
+      case "created": return <div key={key} className="cell muted">{dateTime(e.created)}</div>;
+      case "type": return <div key={key} className="cell muted">{typeLabel(e.is_dir, e.extension)}</div>;
+      case "size": return <div key={key} className="cell muted right">{e.is_dir ? (p.dirSizes?.has(e.path) ? sizeHuman(p.dirSizes.get(e.path)!) : "") : sizeKB(e.size)}</div>;
+      case "tags": return <div key={key} className="cell muted tags-cell"><TagDots e={e} />{e.tags?.length ? <span>{e.tags.map((t) => t.name).join(", ")}</span> : null}</div>;
+      case "dimensions": return <div key={key} className="cell muted">{m?.width && m?.height ? `${m.width} × ${m.height}` : ""}</div>;
+      case "duration": return <div key={key} className="cell muted right">{m?.duration ? clock(m.duration) : ""}</div>;
+      default: return null;
+    }
+  };
+
   const name = (e: Entry) =>
     p.renaming === e.path
       ? <RenameBox entry={e} onCommit={(n) => p.onRenameCommit(e, n)} onCancel={p.onRenameCancel} />
@@ -230,6 +274,7 @@ export function FileView(p: Props) {
           <div key={e.path} {...item(e, i)} className={(big ? "tile" : "line") + itemClass(e)} title={e.name}>
             {big ? <Thumb entry={e} size={big.box} iconSize={big.icon} /> : <FileIcon isDir={e.is_dir} ext={e.extension} size={16} path={e.path} />}
             {name(e)}
+            <TagDots e={e} />
           </div>
         ))}
         {empty}
@@ -255,11 +300,7 @@ export function FileView(p: Props) {
       <div ref={scrollRef} className="details-body" {...background}>
         {p.entries.map((e, i) => (
           <div key={e.path} {...item(e, i)} className={"row" + itemClass(e)} style={{ gridTemplateColumns: grid }}>
-            <div className="cell name-cell"><FileIcon isDir={e.is_dir} ext={e.extension} size={18} path={e.path} />{name(e)}</div>
-            {p.searchRoot != null && <div className="cell muted" title={e.path}>{relativeFolder(e.path, p.searchRoot)}</div>}
-            <div className="cell muted">{dateTime(e.modified)}</div>
-            {!p.compact && <div className="cell muted">{typeLabel(e.is_dir, e.extension)}</div>}
-            <div className="cell muted right">{e.is_dir ? (p.dirSizes?.has(e.path) ? sizeHuman(p.dirSizes.get(e.path)!) : "") : sizeKB(e.size)}</div>
+            {cols.map((c) => cell(c.key, e))}
             {/* The empty space right of the columns starts a drag-select, like Windows. */}
             <div className="row-rest" onMouseDown={(ev) => { ev.stopPropagation(); if (ev.button === 0) startMarquee(ev); }} />
           </div>

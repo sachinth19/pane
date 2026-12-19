@@ -5,7 +5,10 @@ import {
   ChevronDown12Regular, ChevronRight12Regular, Laptop20Regular, Star20Regular, Open20Regular,
   TabAdd20Regular, StarAdd20Regular, StarDismiss20Regular, ArrowUp20Regular, ArrowDown20Regular,
   ArrowEject20Regular, Broom20Regular,
+  Delete20Regular, Search20Regular, Globe20Regular, Circle12Filled, Dismiss16Regular,
 } from "@fluentui/react-icons";
+import { TAG_COLORS } from "./ContextMenu";
+import type { SavedSearch } from "../settings";
 import { api } from "../api";
 import type { Location, Volume } from "../api";
 import { LocationIcon, FavoriteStar, DriveIcon } from "../fileIcons";
@@ -25,6 +28,13 @@ interface Props {
   showHidden: boolean;
   /** Remove .DS_Store and "._" files from a drive. */
   onCleanDrive: (v: Volume) => void;
+  trashPath: string;
+  /** "::tag:Red" style paths for the tag lists. */
+  onOpenTag: (name: string) => void;
+  savedSearches: SavedSearch[];
+  onOpenSaved: (s: SavedSearch) => void;
+  onRemoveSaved: (id: string) => void;
+  onConnect: () => void;
 }
 
 type RenderItem = (key: string, path: string, label: string, icon: React.ReactNode, favorite?: boolean, volume?: Volume, depth?: number, open?: boolean) => React.ReactNode;
@@ -86,6 +96,8 @@ export function Sidebar(p: Props) {
   const [quickOpen, setQuickOpen] = useState(true);
   const [pcOpen, setPcOpen] = useState(true);
   const [favOpen, setFavOpen] = useState(true);
+  const [tagsOpen, setTagsOpen] = useState(true);
+  const [savedOpen, setSavedOpen] = useState(true);
   const [ctx, setCtx] = useState<Ctx | null>(null);
   // Home and Applications sit under This PC, next to the drives.
   const quick = p.locations.filter((l) => l.kind !== "drive" && l.kind !== "home" && l.kind !== "applications");
@@ -164,6 +176,24 @@ export function Sidebar(p: Props) {
       {group(pcOpen, () => setPcOpen(!pcOpen), <Laptop20Regular style={{ color: "#0067C0" }} />, "This PC", { path: THIS_PC })}
       {pcOpen && pcPlaces.map((l) => node(l.kind + l.path, l.path, l.name, <LocationIcon kind={l.kind} />, 0))}
       {pcOpen && p.volumes.map((v) => node("drive" + v.path, v.path, v.name, <DriveIcon kind={v.kind} />, 0, false, v))}
+      {pcOpen && (
+        <button className="nav-item" style={{ paddingLeft: 24 }} onClick={p.onConnect} title="Connect to a network drive or server (⌘⇧K)">
+          <Globe20Regular style={{ color: "#0F7B9F" }} />
+          <span>Connect to server…</span>
+        </button>
+      )}
+      {pcOpen && p.trashPath && (
+        <button
+          className={"nav-item" + (p.current === p.trashPath ? " selected" : "")}
+          style={{ paddingLeft: 24 }}
+          data-drop="::trash"
+          onClick={() => p.onNavigate(p.trashPath)}
+          title="Trash: drop items here to delete them"
+        >
+          <Delete20Regular style={{ color: "#6B7280" }} />
+          <span>Trash</span>
+        </button>
+      )}
 
       <div className="nav-sep" />
 
@@ -172,6 +202,31 @@ export function Sidebar(p: Props) {
       {favOpen && p.favorites.length === 0 && (
         <div className="nav-hint">Right-click a folder and choose <b>Add to Favourites</b>.</div>
       )}
+
+      {p.savedSearches.length > 0 && (
+        <>
+          <div className="nav-sep" />
+          {group(savedOpen, () => setSavedOpen(!savedOpen), <Search20Regular />, "Saved searches")}
+          {savedOpen && p.savedSearches.map((s) => (
+            <button key={s.id} className="nav-item" style={{ paddingLeft: 24 }} onClick={() => p.onOpenSaved(s)} title={`"${s.query}" in ${s.root}`}>
+              <Search20Regular style={{ color: "var(--muted)" }} />
+              <span>{s.name}</span>
+              <span className="nav-eject" role="button" title="Remove this saved search" onClick={(e) => { e.stopPropagation(); p.onRemoveSaved(s.id); }}>
+                <Dismiss16Regular />
+              </span>
+            </button>
+          ))}
+        </>
+      )}
+
+      <div className="nav-sep" />
+      {group(tagsOpen, () => setTagsOpen(!tagsOpen), <Circle12Filled style={{ color: "#8E8E93", width: 20 }} />, "Tags")}
+      {tagsOpen && TAG_COLORS.map((t) => (
+        <button key={t.name} className={"nav-item" + (p.current === "::tag:" + t.name ? " selected" : "")} style={{ paddingLeft: 24 }} onClick={() => p.onOpenTag(t.name)}>
+          <Circle12Filled style={{ color: t.hex, width: 20 }} />
+          <span>{t.name}</span>
+        </button>
+      ))}
 
       {ctx && (
         <Menu open positioning={{ target, position: "below", align: "start" }} onOpenChange={(_, d) => { if (!d.open) setCtx(null); }}>

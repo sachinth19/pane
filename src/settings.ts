@@ -22,10 +22,23 @@ export interface Settings {
   glassAlpha: number;
   /** Frosted: the desktop is blurred behind Pane. Clear: no blur, like a see-through Terminal. */
   glassBlur: "frosted" | "clear";
+  /** Shortcut that brings Pane to the front from any app, e.g. "Alt+E"; empty for none. */
+  globalShortcut: string;
+  /** Closing the window hides Pane instead of quitting, so the shortcut keeps working. */
+  keepRunning: boolean;
+  /** Extra columns in Details view. */
+  columns: ExtraColumn[];
+  /** Terminal panel at the bottom: shown, its height, and whether it follows the folder. */
+  terminal: boolean;
+  terminalHeight: number;
+  terminalFollow: boolean;
 }
 
+export type ExtraColumn = "created" | "tags" | "dimensions" | "duration";
+
 const KEY = "pane.settings";
-const DEFAULTS: Settings = { reopenTabs: true, uninstallOnDelete: true, folderSizes: true, viewPerFolder: false, defaultView: "details", split: false, theme: "system", glass: false, glassAlpha: 0.5, glassBlur: "frosted" };
+const DEFAULTS: Settings = { reopenTabs: true, uninstallOnDelete: true, folderSizes: true, viewPerFolder: false, defaultView: "details", split: false, theme: "system", glass: false, glassAlpha: 0.5, glassBlur: "frosted",
+  globalShortcut: "Alt+E", keepRunning: true, columns: ["tags"], terminal: false, terminalHeight: 240, terminalFollow: true };
 
 /** Settings as saved; also used by the window frame for the theme before the app starts. */
 export function loadSettings(): Settings { return load(); }
@@ -85,4 +98,39 @@ export function loadTabs(): { paths: string[]; active: number } | null {
 }
 export function saveTabs(paths: string[], active: number) {
   try { localStorage.setItem(TABS_KEY, JSON.stringify({ paths, active })); } catch { /* ignore */ }
+}
+
+// ---------- recent folders (command palette) ----------
+const RECENT_KEY = "pane.recentFolders";
+export function loadRecent(): string[] {
+  try { const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+export function addRecent(path: string) {
+  if (!path || path.startsWith("::")) return;
+  const next = [path, ...loadRecent().filter((p) => p !== path)].slice(0, 40);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+}
+
+// ---------- saved searches ----------
+export interface SavedSearch {
+  id: string;
+  name: string;
+  root: string;
+  query: string;
+  filters: SearchFilters;
+}
+export interface SearchFilters {
+  kind: "any" | "folder" | "image" | "video" | "audio" | "document" | "pdf" | "spreadsheet" | "presentation" | "archive" | "app" | "code";
+  size: "any" | "small" | "medium" | "large" | "huge";
+  date: "any" | "today" | "week" | "month" | "year" | "older";
+  /** Search inside files with Spotlight, not just names. */
+  contents: boolean;
+}
+export const NO_FILTERS: SearchFilters = { kind: "any", size: "any", date: "any", contents: false };
+const SAVED_KEY = "pane.savedSearches";
+export function loadSaved(): SavedSearch[] {
+  try { const v = JSON.parse(localStorage.getItem(SAVED_KEY) ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+export function storeSaved(list: SavedSearch[]) {
+  try { localStorage.setItem(SAVED_KEY, JSON.stringify(list)); } catch { /* ignore */ }
 }

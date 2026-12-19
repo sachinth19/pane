@@ -5,11 +5,24 @@ import {
 import { api, cachedIcon, cachedTypeIcon, getIcon, inTauri, startSearch } from "./api";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";
-import type { AppInfo, ConflictChoice, Entry, Location, NewFileKind, Properties, Volume } from "./api";
+import type { AppInfo, ConflictChoice, Entry, ImageOp, Location, MediaInfo, NewFileKind, Properties, Tag, Volume } from "./api";
 import type { Clipboard, SortKey, Tab, ViewMode } from "./types";
-import { useSettings, folderView, saveFolderView, loadTabs, saveTabs } from "./settings";
+import { useSettings, folderView, saveFolderView, loadTabs, saveTabs, addRecent, loadRecent, loadSaved, storeSaved, NO_FILTERS } from "./settings";
+import type { SavedSearch, SearchFilters, ExtraColumn } from "./settings";
+import { register as registerShortcut, unregister as unregisterShortcut } from "@tauri-apps/plugin-global-shortcut";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { CommandPalette } from "./components/CommandPalette";
+import type { PaletteAction } from "./components/CommandPalette";
+import { TerminalPanel } from "./components/TerminalPanel";
+import { CompareDialog } from "./components/CompareDialog";
+import { OrganiseDialog } from "./components/OrganiseDialog";
+import { ConnectDialog } from "./components/ConnectDialog";
+import { OrphansDialog } from "./components/OrphansDialog";
+import { FilterBar, passes, filtersActive } from "./components/FilterBar";
+import { TAG_COLORS } from "./components/ContextMenu";
+import type { SendTo } from "./components/ContextMenu";
 import { useUpdater } from "./updater";
-import { baseName, parentOf, typeLabel, THIS_PC, setBootName } from "./format";
+import { baseName, parentOf, typeLabel, THIS_PC, setBootName, TAG_PREFIX, isVirtual } from "./format";
 import { TitleBar } from "./components/TitleBar";
 import { AddressRow } from "./components/AddressRow";
 import type { AddressRowHandle } from "./components/AddressRow";
@@ -60,6 +73,9 @@ const undoLabel = (op: UndoOp) =>
 interface Job { paths: string[]; dest: string; move: boolean; policy?: Record<string, ConflictChoice> }
 const jobLabel = (j: Job) =>
   `${j.move ? "Move" : "Copy"} ${j.paths.length === 1 ? baseName(j.paths[0]) : `${j.paths.length} items`} to ${baseName(j.dest)}`;
+
+const IMAGE_EXT = new Set("jpg jpeg png heic heif tiff tif gif bmp webp".split(" "));
+const MEDIA_EXT = new Set("jpg jpeg png heic heif tiff tif gif bmp webp svg psd raw mp4 mov m4v mkv avi webm mp3 m4a wav aac flac aiff ogg".split(" "));
 
 /** Archives Pane can extract (with the bsdtar that comes with macOS). */
 const isArchiveName = (name: string) => /\.(zip|rar|7z|tar|tgz|tbz2?|txz|cpio|xar|tar\.(gz|bz2|xz))$/i.test(name);
@@ -138,6 +154,17 @@ export default function App() {
   const [devApps, setDevApps] = useState({ vscode: false, iterm: false });
   const [busyNote, setBusyNote] = useState<string | null>(null);
   const [uninstallApp, setUninstallApp] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
+  const [orphansOpen, setOrphansOpen] = useState(false);
+  const [organiseOpen, setOrganiseOpen] = useState(false);
+  const [comparePair, setComparePair] = useState<{ left: string; right: string } | null>(null);
+  const [filters, setFilters] = useState<SearchFilters>(NO_FILTERS);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [saved, setSavedState] = useState<SavedSearch[]>(loadSaved);
+  const setSaved = (l: SavedSearch[]) => { setSavedState(l); storeSaved(l); };
+  const pendingSearch = useRef<SavedSearch | null>(null);
+  const [media, setMedia] = useState<Record<string, MediaInfo>>({});
   // copy / move queue
   const queueRef = useRef<Job[]>([]);
   const runningRef = useRef(false);
@@ -223,7 +250,7 @@ export default function App() {
   const load = useCallback(async (dir: string, selectPath?: string, rename?: boolean) => {
     const seq = ++loadSeq.current;
     try {
-      const list = await api.listDir(dir);
+      const list = dir.startsWith(TAG_PREFIX) ? await api.taggedFiles(dir.slice(TAG_PREFIX.length)) : await api.listDir(dir);
       if (seq !== loadSeq.current) return;
       setEntries(list);
       setLoadError(null);
@@ -244,7 +271,12 @@ export default function App() {
     setAnchor(null);
     setFocusIdx(null);
     setRenaming(null);
-    setSearch("");
+    // Opening a saved search: its words and filters come along; otherwise start clean.
+    const ps = pendingSearch.current;
+    pendingSearch.current = null;
+    if (ps && ps.root === path) { setSearch(ps.query); setFilters(ps.filters); setFiltersOpen(true); }
+    else { setSearch(""); if (!filtersOpen) setFilters(NO_FILTERS); }
+    addRecent(path);
     if (path === THIS_PC) { setEntries([]); setLoadError(null); pendingSelect.current = null; return; }
     load(path, pendingSelect.current ?? undefined);
     pendingSelect.current = null;
@@ -253,24 +285,34 @@ export default function App() {
   // Search the current folder and every subfolder (like Windows Explorer), streaming results in.
   useEffect(() => {
     const q = search.trim();
-    if (!q || !path || path === THIS_PC) { setSearchResults(null); setSearchBusy(false); setSearchTruncated(false); return; }
+    if (!q || !path || isVirtual(path)) { setSearchResults(null); setSearchBusy(false); setSearchTruncated(false); return; }
     let cancel: (() => void) | null = null;
+    let alive = true;
     const t = window.setTimeout(() => {
       setSearchResults([]);
       setSearchBusy(true);
       setSearchTruncated(false);
       setSelected(new Set());
+      if (filters.contents) {
+        // Inside files too, with Spotlight (like Finder's search).
+        api.spotlightSearch(path, q)
+          .then((list) => { if (alive) { setSearchResults(list); setSearchTruncated(list.length >= 5000); } })
+          .catch((e) => { if (alive) { setSearchResults([]); setError(String(e)); } })
+          .finally(() => { if (alive) setSearchBusy(false); });
+        return;
+      }
       cancel = startSearch(path, q, showHidden, (items, done, truncated) => {
         if (items.length) setSearchResults((r) => [...(r ?? []), ...items]);
         if (done) { setSearchBusy(false); setSearchTruncated(truncated); }
       });
     }, 250);
-    return () => { window.clearTimeout(t); cancel?.(); };
-  }, [search, path, showHidden, searchNonce]);
+    return () => { alive = false; window.clearTimeout(t); cancel?.(); };
+  }, [search, path, showHidden, searchNonce, filters.contents]);
 
   // Refresh when the window regains focus, so changes made elsewhere show up.
   useEffect(() => {
     const onFocus = () => { if (path && path !== THIS_PC && !renaming) load(path); };
+    // (tag lists reload too: Spotlight may have caught up)
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [path, renaming, load]);
@@ -308,7 +350,9 @@ export default function App() {
   // ---------- visible, sorted items ----------
   const visible = useMemo(() => {
     const source = searchResults ?? entries;
-    const list = source.filter((e) => showHidden || !e.hidden);
+    const now = Date.now();
+    const filtering = filtersActive({ ...filters, contents: false });
+    const list = source.filter((e) => (showHidden || !e.hidden) && (!filtering || passes(e, filters, now)));
     const folderOf = (e: Entry) => e.path.slice(0, Math.max(e.path.lastIndexOf("/"), e.path.lastIndexOf("\\")));
     const dir = sortAsc ? 1 : -1;
     const sizeOf = (e: Entry) => (e.is_dir ? dirSizes.get(e.path) ?? 0 : e.size);
@@ -318,12 +362,17 @@ export default function App() {
         case "size": return (sizeOf(a) - sizeOf(b)) * dir;
         case "type": return typeLabel(a.is_dir, a.extension).localeCompare(typeLabel(b.is_dir, b.extension)) * dir;
         case "folder": return folderOf(a).localeCompare(folderOf(b), undefined, { numeric: true }) * dir;
+        case "created": return ((a.created ?? 0) - (b.created ?? 0)) * dir;
+        case "tags": return ((a.tags?.[0]?.name ?? "\uffff").localeCompare(b.tags?.[0]?.name ?? "\uffff")) * dir;
+        case "dimensions": return (((media[a.path]?.width ?? 0) * (media[a.path]?.height ?? 0)) - ((media[b.path]?.width ?? 0) * (media[b.path]?.height ?? 0))) * dir;
+        case "duration": return ((media[a.path]?.duration ?? 0) - (media[b.path]?.duration ?? 0)) * dir;
         default: return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }) * dir;
       }
     };
     // Windows keeps folders together, before files.
     return list.sort((a, b) => (a.is_dir !== b.is_dir ? (a.is_dir ? -1 : 1) : cmp(a, b) || a.name.localeCompare(b.name)));
-  }, [entries, searchResults, showHidden, sortKey, sortAsc, sortKey === "size" ? dirSizes : null]);
+  }, [entries, searchResults, showHidden, sortKey, sortAsc, sortKey === "size" ? dirSizes : null, filters,
+    sortKey === "dimensions" || sortKey === "duration" ? media : null]);
 
   const selectedEntries = visible.filter((e) => selected.has(e.path));
   const isApp = selectedEntries.length === 1 && selectedEntries[0].is_dir && selectedEntries[0].extension === "app";
@@ -426,7 +475,15 @@ export default function App() {
    * then adds the job to the queue.
    */
   const transfer = async (paths: string[], dest: string, move: boolean) => {
-    if (!paths.length || dest === THIS_PC) return;
+    if (!paths.length) return;
+    // Dropped on Trash in the sidebar: delete (recoverable from the Trash).
+    if (dest === "::trash") {
+      await guard(() => api.trash(paths));
+      await refresh();
+      setRefreshTick((t) => t + 1);
+      return;
+    }
+    if (isVirtual(dest)) return;
     let policy: Record<string, ConflictChoice> | undefined;
     try {
       const conflicts = await api.findConflicts(paths, dest);
@@ -564,6 +621,164 @@ export default function App() {
     } catch (e) { setError(String(e)); }
     setBusyNote(null);
   };
+
+  // ---------- Trash ----------
+  const trashPath = home ? `${home}/.Trash` : "";
+  const atTrash = !!trashPath && path === trashPath;
+  const putBack = () => guard(async () => {
+    const failed = await api.putBack(selectedPaths);
+    await refresh();
+    setRefreshTick((t) => t + 1);
+    if (failed.length) setError(`Couldn't put back ${failed.length === 1 ? "1 item" : `${failed.length} items`}:\n\n` + failed.slice(0, 5).map(([p, why]) => `• ${baseName(p)}: ${why}`).join("\n"));
+  });
+  const emptyTrash = async () => {
+    const ok = await confirm("Empty the Trash?", "Everything in the Trash is deleted for good. This can't be undone.", "Empty Trash");
+    if (!ok) return;
+    setBusyNote("Emptying the Trash…");
+    await guard(() => api.emptyTrash());
+    setBusyNote(null);
+    await refresh();
+  };
+
+  // ---------- Share and Send to ----------
+  const share = (service?: string) => selectedPaths.length && guard(() => api.shareFiles(selectedPaths, service));
+  const sendTo = async (where: SendTo) => {
+    const items = selectedPaths;
+    if (!items.length) return;
+    const place = (kind: string) => locations.find((l) => l.kind === kind)?.path;
+    if (where === "zip") {
+      setBusyNote("Compressing…");
+      try { const out = await api.compressZip(items); pushUndo({ kind: "create", path: out, folder: false }); await refresh(out); }
+      catch (e) { setError(String(e)); }
+      setBusyNote(null);
+    } else if (where === "desktop-alias") {
+      await guard(() => api.aliasOnDesktop(items));
+    } else if (where === "mail") {
+      share("mail");
+    } else {
+      const dest = place(where);
+      if (dest) await transfer(items, dest, false);
+    }
+  };
+
+  // ---------- Image and PDF tools ----------
+  const imagesOnly = selectedEntries.length > 0 && selectedEntries.every((e) => !e.is_dir && IMAGE_EXT.has(e.extension));
+  const pdfOrImage = (e: Entry) => !e.is_dir && (e.extension === "pdf" || IMAGE_EXT.has(e.extension));
+  const canCombinePdf = selectedEntries.length > 0 && selectedEntries.every(pdfOrImage) && (selectedEntries.length > 1 || selectedEntries[0].extension !== "pdf");
+  const canSplitPdf = selectedEntries.length === 1 && selectedEntries[0].extension === "pdf";
+  const imageAction = async (op: ImageOp, format?: string) => {
+    const items = selectedPaths;
+    let size: number | undefined;
+    if (op === "resize") {
+      const answer = await ask({ title: "Resize", message: "Longest side, in pixels. Copies are made; the originals stay as they are.", okLabel: "Resize" });
+      if (answer == null) return;
+      size = parseInt(answer, 10);
+      if (!size || size < 16 || size > 20000) { setError("Type a size between 16 and 20000 pixels, for example 1600."); return; }
+    }
+    setBusyNote(op === "strip-location" ? "Removing location data…" : "Working on the pictures…");
+    try {
+      const made = await api.imageTool(items, op, size, format);
+      made.forEach((m) => pushUndo({ kind: "create", path: m, folder: false }));
+      await refresh(made[0]);
+      if (op === "strip-location") setError(made.length
+        ? `Location data removed. ${made.length === 1 ? "A JPEG copy without it was made" : `${made.length} JPEG copies without it were made`} for pictures that aren't JPEGs.`
+        : "Location data removed from the selected pictures.");
+    } catch (e) { setError(String(e)); }
+    setBusyNote(null);
+  };
+  const combinePdf = async () => {
+    setBusyNote("Making the PDF…");
+    try { const out = await api.pdfCombine(selectedPaths); pushUndo({ kind: "create", path: out, folder: false }); await refresh(out); }
+    catch (e) { setError(String(e)); }
+    setBusyNote(null);
+  };
+  const splitPdf = async () => {
+    setBusyNote("Splitting the PDF…");
+    try { const made = await api.pdfSplit(selectedPaths[0]); await refresh(made[0]); setError(`Saved ${made.length} pages as separate PDFs.`); }
+    catch (e) { setError(String(e)); }
+    setBusyNote(null);
+  };
+
+  // ---------- Tags ----------
+  const tagState: Record<string, "all" | "some"> = {};
+  {
+    const counts = new Map<string, number>();
+    selectedEntries.forEach((e) => (e.tags ?? []).forEach((t) => counts.set(t.name, (counts.get(t.name) ?? 0) + 1)));
+    counts.forEach((n, name) => { tagState[name] = n === selectedEntries.length ? "all" : "some"; });
+  }
+  const setTag = (tag: Tag, on: boolean) => guard(async () => { await api.setTag(selectedPaths, tag, on); await refresh(); });
+  const newTag = async () => {
+    const name = (await ask({ title: "New tag", message: "Name for the tag:", okLabel: "Add tag" }))?.trim();
+    if (name) setTag({ name, color: TAG_COLORS.find((t) => t.name.toLowerCase() === name.toLowerCase())?.color ?? 0 }, true);
+  };
+
+  // ---------- Organise, compare, saved searches ----------
+  const organise = async (groups: { folder: string; paths: string[] }[]) => {
+    setOrganiseOpen(false);
+    for (const g of groups) {
+      try { await api.ensureDir(g.folder); } catch (e) { setError(String(e)); return; }
+      await transfer(g.paths, g.folder, true);
+    }
+  };
+  /** Copies from Compare: replaces older versions without asking (they go to the Trash). */
+  const copyAcross = async (items: { src: string; destDir: string }[]) => {
+    const byDir = new Map<string, string[]>();
+    items.forEach((i) => byDir.set(i.destDir, [...(byDir.get(i.destDir) ?? []), i.src]));
+    for (const [dir, paths] of byDir) {
+      try { await api.ensureDir(dir); } catch (e) { setError(String(e)); return; }
+      queueRef.current.push({ paths, dest: dir, move: false, policy: Object.fromEntries(paths.map((p) => [p, "replace" as ConflictChoice])) });
+    }
+    syncWaiting();
+    pump();
+  };
+  const saveSearch = async () => {
+    const name = (await ask({ title: "Save search", message: <>Name for “{search}” in <b>{baseName(path)}</b>:</>, okLabel: "Save" }))?.trim();
+    if (!name) return;
+    setSaved([...saved, { id: String(Date.now()), name, root: path, query: search, filters }]);
+  };
+  const openSaved = (sv: SavedSearch) => {
+    if (sv.root === path) { setSearch(sv.query); setFilters(sv.filters); setFiltersOpen(true); return; }
+    pendingSearch.current = sv;
+    navigate(sv.root);
+  };
+
+  // ---------- picture sizes and running times for the extra columns ----------
+  const wantMedia = view === "details" && (settings.columns.includes("dimensions") || settings.columns.includes("duration"));
+  useEffect(() => {
+    if (!wantMedia || !inTauri) return;
+    const need = visible.filter((e) => !e.is_dir && MEDIA_EXT.has(e.extension) && !(e.path in media)).slice(0, 400).map((e) => e.path);
+    if (!need.length) return;
+    let alive = true;
+    api.mediaInfo(need).then((m) => {
+      if (!alive) return;
+      // Remember the ones without details too, so they aren't asked for again.
+      setMedia((old) => ({ ...old, ...Object.fromEntries(need.map((p) => [p, m[p] ?? {}])) }));
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [wantMedia, visible]);
+
+  // ---------- global shortcut, staying in the background, starting hidden at login ----------
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  useEffect(() => {
+    if (!inTauri) return;
+    const w = getCurrentWindow();
+    api.launchedInBackground().then((bg) => { if (bg) w.hide(); }).catch(() => {});
+    const un = w.onCloseRequested(async (e) => {
+      if (settingsRef.current.keepRunning) { e.preventDefault(); await w.hide(); }
+    });
+    return () => { un.then((f) => f()); };
+  }, []);
+  useEffect(() => {
+    const key = settings.globalShortcut;
+    if (!inTauri || !key) return;
+    const w = getCurrentWindow();
+    registerShortcut(key, async (ev) => {
+      if (ev.state !== "Pressed") return;
+      await w.show(); await w.unminimize(); await w.setFocus();
+    }).catch(() => setError(`Pane couldn't use that shortcut; another app may already use it. Pick a different one in Options.`));
+    return () => { unregisterShortcut(key).catch(() => {}); };
+  }, [settings.globalShortcut]);
 
   // ---------- duplicate and big-file finders ----------
   const showItem = (p: string) => {
@@ -867,7 +1082,13 @@ export default function App() {
   keyHandler.current = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement;
     if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || renaming || ctx || props || error || chooseFor
-      || optionsOpen || conflictAsk || promptAsk || confirmAsk || renameItems || scan || uninstallApp) return;
+      || optionsOpen || conflictAsk || promptAsk || confirmAsk || renameItems || scan || uninstallApp
+      || paletteOpen || connectOpen || orphansOpen || organiseOpen || comparePair) return;
+    // Keys typed in the terminal panel belong to the terminal.
+    if (t.closest?.(".terminal-panel")) {
+      if (e.ctrlKey && e.key === "`") { e.preventDefault(); setSettings({ terminal: false }); }
+      return;
+    }
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
     // Items per row (icon views) and per column (List), measured from the layout on screen.
@@ -879,7 +1100,11 @@ export default function App() {
     const sideStep = view === "list" ? Math.max(1, down) : 1;
     let handled = true;
 
-    if (mod && e.shiftKey && k === "n") newFolder();
+    if (mod && e.shiftKey && k === "k") setConnectOpen(true);
+    else if (mod && k === "k") setPaletteOpen(true);
+    else if (e.ctrlKey && e.key === "`") setSettings({ terminal: !settings.terminal });
+    else if (e.key === " " && !mod && !e.altKey) api.quickLook(selectedPaths).catch(() => {});
+    else if (mod && e.shiftKey && k === "n") newFolder();
     else if (mod && e.shiftKey && k === "c") copyPath();
     else if (mod && k === "a") selectAll();
     else if (mod && !e.shiftKey && k === "z") undo();
@@ -948,6 +1173,41 @@ export default function App() {
   const goBackRef = useRef(goBack); goBackRef.current = goBack;
   const goFwdRef = useRef(goForward); goFwdRef.current = goForward;
 
+  // ---------- ⌘K: commands and places ----------
+  const realFolder = !!path && !isVirtual(path) && !atTrash;
+  const paletteActions: PaletteAction[] = [
+    { id: "newfolder", label: "New folder", shortcut: "Ctrl+Shift+N", run: () => newFolder() },
+    { id: "newdocx", label: "New Word document", keywords: "microsoft docx", run: () => newKind("docx") },
+    { id: "newxlsx", label: "New Excel worksheet", keywords: "microsoft spreadsheet xlsx", run: () => newKind("xlsx") },
+    { id: "newpptx", label: "New PowerPoint presentation", keywords: "microsoft slides pptx", run: () => newKind("pptx") },
+    { id: "newtxt", label: "New text document", keywords: "txt note", run: () => newKind("txt") },
+    { id: "split", label: settings.split ? "Close split view" : "Split view", shortcut: "Ctrl+\\", run: toggleSplit },
+    { id: "term", label: settings.terminal ? "Hide terminal" : "Show terminal", keywords: "shell command line console", shortcut: "Ctrl+`", run: () => setSettings({ terminal: !settings.terminal }) },
+    { id: "openterm", label: "Open in Terminal app", keywords: "shell", run: () => realFolder && guard(() => api.openIn(path, "terminal")) },
+    ...(devApps.vscode ? [{ id: "vscode", label: "Open in VS Code", keywords: "code editor", run: () => realFolder && guard(() => api.openIn(path, "vscode")) }] : []),
+    { id: "filters", label: "Filter by kind, size or date", keywords: "search find", run: () => setFiltersOpen(true) },
+    { id: "hidden", label: showHidden ? "Hide hidden items" : "Show hidden items", keywords: "dotfiles", run: () => setShowHidden((v) => !v) },
+    { id: "details", label: "Details pane", keywords: "preview info", run: toggleDetails },
+    { id: "connect", label: "Connect to server…", keywords: "smb sftp network nas ftp", shortcut: "Ctrl+Shift+K", run: () => setConnectOpen(true) },
+    { id: "organise", label: "Organise this folder…", keywords: "tidy sort downloads clean", run: () => realFolder && setOrganiseOpen(true) },
+    { id: "dupes", label: "Find duplicate files…", keywords: "same copies", run: () => realFolder && setScan({ mode: "duplicates", root: path }) },
+    { id: "space", label: "What's taking up space…", keywords: "disk usage size big map", run: () => realFolder && setScan({ mode: "biggest", root: path }) },
+    { id: "orphans", label: "Leftovers of deleted apps…", keywords: "clean uninstall junk", run: () => setOrphansOpen(true) },
+    { id: "trash", label: "Open Trash", keywords: "bin deleted", run: () => trashPath && navigate(trashPath, false) },
+    { id: "emptytrash", label: "Empty Trash…", keywords: "bin", run: emptyTrash },
+    { id: "reopen", label: "Reopen closed tab", shortcut: "Ctrl+Shift+T", run: reopenClosedTab },
+    { id: "options", label: "Options…", keywords: "settings preferences glass theme", run: () => setOptionsOpen(true) },
+    { id: "updates", label: "Check for updates…", run: updater.checkNow },
+    ...TAG_COLORS.map((t) => ({ id: "tag" + t.name, label: `Show items tagged ${t.name}`, keywords: "tag label colour", run: () => navigate(TAG_PREFIX + t.name, false) })),
+  ];
+  const palettePlaces = [
+    ...favorites.map((f) => ({ path: f, kind: "favorite" as const })),
+    ...locations.filter((l) => l.kind !== "drive").map((l) => ({ path: l.path, kind: "place" as const, label: l.name })),
+    ...vols.map((v) => ({ path: v.path, kind: "drive" as const, label: v.name })),
+    ...(paletteOpen ? loadRecent() : []).map((r) => ({ path: r, kind: "recent" as const })),
+    ...entries.filter((e) => e.is_dir && e.extension !== "app" && !e.hidden).map((e) => ({ path: e.path, kind: "here" as const })),
+  ];
+
   // ---------- render ----------
   const tabTitle = (p: string) => (p === home ? "Home" : baseName(p));
   const selBytes = selectedEntries.some((e) => e.is_dir && !dirSizes.has(e.path)) ? null
@@ -1003,7 +1263,7 @@ export default function App() {
           onProperties={showProperties}
           detailsOpen={detailsOpen}
           canUndo={undoStack.length > 0}
-          canCreate={!atPC}
+          canCreate={realFolder}
           onUndo={undo}
           onToggleDetails={toggleDetails}
           onNewKind={newKind}
@@ -1011,12 +1271,31 @@ export default function App() {
           onToggleSplit={toggleSplit}
           canReopenTab={closedCount > 0}
           onReopenTab={reopenClosedTab}
-          canScan={!atPC}
+          canScan={realFolder}
           onDuplicates={() => setScan({ mode: "duplicates", root: path })}
           onBigFiles={() => setScan({ mode: "biggest", root: path })}
           onCheckUpdates={updater.checkNow}
           onOptions={() => setOptionsOpen(true)}
+          terminal={settings.terminal}
+          onToggleTerminal={() => setSettings({ terminal: !settings.terminal })}
+          filters={filtersOpen || filtersActive(filters)}
+          onToggleFilters={() => { if (filtersOpen) { setFiltersOpen(false); setFilters(NO_FILTERS); } else setFiltersOpen(true); }}
+          onOrganise={() => setOrganiseOpen(true)}
+          onOrphans={() => setOrphansOpen(true)}
+          onConnect={() => setConnectOpen(true)}
+          onPalette={() => setPaletteOpen(true)}
+          columns={settings.columns}
+          onToggleColumn={(c: ExtraColumn) => setSettings({ columns: settings.columns.includes(c) ? settings.columns.filter((x) => x !== c) : [...settings.columns, c] })}
         />
+        {(filtersOpen || filtersActive(filters)) && !isVirtual(path) && (
+          <FilterBar
+            filters={filters}
+            onChange={setFilters}
+            canSave={!!search.trim()}
+            onSave={saveSearch}
+            onClose={() => { setFiltersOpen(false); setFilters(NO_FILTERS); }}
+          />
+        )}
       </div>
       <div className="main">
         <Sidebar
@@ -1025,13 +1304,19 @@ export default function App() {
           onEject={eject}
           favorites={favorites}
           current={path}
-          onNavigate={(p) => navigate(p)}
+          onNavigate={(p) => navigate(p, !(p === trashPath || isVirtual(p)))}
           onOpenInNewTab={(p) => openTab(p)}
           onAddFavorite={addFavorite}
           onRemoveFavorite={removeFavorite}
           onMoveFavorite={moveFavorite}
           showHidden={showHidden}
           onCleanDrive={cleanDrive}
+          trashPath={trashPath}
+          onOpenTag={(name) => navigate(TAG_PREFIX + name, false)}
+          savedSearches={saved}
+          onOpenSaved={openSaved}
+          onRemoveSaved={(id) => setSaved(saved.filter((x) => x.id !== id))}
+          onConnect={() => setConnectOpen(true)}
         />
         {atPC ? (
           <ThisPCView
@@ -1046,17 +1331,35 @@ export default function App() {
             onCleanDrive={cleanDrive}
           />
         ) : (
+        <div className="content-col">
+        {atTrash && (
+          <div className="trash-bar">
+            <span>Items in the Trash. Right-click one to <b>Put back</b>.</span>
+            {loadError && /not permitted|denied/i.test(loadError) && (
+              <button className="link-btn" onClick={() => api.open("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles").catch(() => {})}>
+                Allow Full Disk Access…
+              </button>
+            )}
+            <span className="cmd-spacer" />
+            <button className="cmd" onClick={emptyTrash} disabled={!visible.length}>Empty Trash</button>
+          </div>
+        )}
         <FileView
           entries={visible}
           currentPath={path}
-          searchRoot={searchResults != null ? path : null}
+          searchRoot={searchResults != null ? path : path.startsWith(TAG_PREFIX) ? home : null}
+          extraCols={settings.columns}
+          media={media}
           view={view}
           selected={selected}
           cutPaths={new Set(clipboard?.mode === "cut" ? clipboard.paths : [])}
           renaming={renaming}
           sortKey={sortKey}
           sortAsc={sortAsc}
-          emptyText={loadError ? `Can't open this folder. ${loadError}`
+          emptyText={atTrash && loadError ? "macOS keeps the Trash private. To see it here, give Pane Full Disk Access (or Terminal, while testing from Terminal) in System Settings → Privacy & Security → Full Disk Access."
+            : path.startsWith(TAG_PREFIX) && !loadError && !visible.length ? "Nothing has this tag yet. Right-click files and choose Tags."
+            : atTrash && !loadError ? "The Trash is empty."
+            : loadError ? `Can't open this folder. ${loadError}`
             : search.trim() ? (searchBusy || searchResults == null ? "Searching…" : "No items match your search.")
             : "This folder is empty."}
           onSort={(k) => { if (k === sortKey) setSortAsc(!sortAsc); else { setSortKey(k); setSortAsc(true); } }}
@@ -1075,6 +1378,7 @@ export default function App() {
           onRenameCancel={() => setRenaming(null)}
           dirSizes={dirSizes}
         />
+        </div>
         )}
         {settings.split && splitPath && (
           <SplitPane
@@ -1085,10 +1389,21 @@ export default function App() {
             onClose={toggleSplit}
             onStartDrag={startDragFromSplit}
             onOpenInMain={(p) => navigate(p)}
+            onCompare={() => realFolder && setComparePair({ left: path, right: splitPath })}
           />
         )}
         {detailsOpen && !atPC && <DetailsPane selected={selectedEntries} folderPath={path} folderCount={visible.length} dirSizes={dirSizes} />}
       </div>
+      {settings.terminal && (
+        <TerminalPanel
+          cwd={realFolder ? path : home}
+          follow={settings.terminalFollow}
+          onFollow={(v) => setSettings({ terminalFollow: v })}
+          height={settings.terminalHeight}
+          onHeight={(h) => setSettings({ terminalHeight: h })}
+          onClose={() => setSettings({ terminal: false })}
+        />
+      )}
       <StatusBar
         count={atPC ? locations.filter((l) => l.kind !== "drive").length + vols.length : visible.length}
         selectedCount={selectedPaths.length}
@@ -1146,7 +1461,36 @@ export default function App() {
         onUninstall={() => setUninstallApp(selectedPaths[0])}
         onExtract={extractSelected}
         onCompress={compressSelected}
+        inTrash={atTrash}
+        onPutBack={putBack}
+        onEmptyTrash={emptyTrash}
+        onShare={share}
+        onSendTo={sendTo}
+        imagesOnly={imagesOnly}
+        onImage={imageAction}
+        canCombinePdf={canCombinePdf}
+        canSplitPdf={canSplitPdf}
+        onCombinePdf={combinePdf}
+        onSplitPdf={splitPdf}
+        tagState={tagState}
+        onTag={setTag}
+        onNewTag={newTag}
+        onOrganise={() => setOrganiseOpen(true)}
+        realFolder={realFolder}
       />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={paletteActions} places={palettePlaces} home={home}
+        onGo={(p) => { navigate(p).then((ok) => { if (!ok) setError(`Can't find ${p}.`); }); }} />
+      <ConnectDialog open={connectOpen} onClose={() => setConnectOpen(false)}
+        onConnected={(p, url) => {
+          setConnectOpen(false);
+          if (p) navigate(p, false);
+          else setError(`Connecting to ${url}. macOS will ask for your name and password if the server needs them; it then appears under This PC.`);
+          window.setTimeout(refreshVolumes, 2500);
+        }} />
+      <OrphansDialog open={orphansOpen} home={home} onClose={() => setOrphansOpen(false)}
+        onDone={(msg) => { setOrphansOpen(false); setError(msg); }} />
+      <OrganiseDialog folder={organiseOpen && realFolder ? path : null} entries={entries} onClose={() => setOrganiseOpen(false)} onOrganise={organise} />
+      <CompareDialog pair={comparePair} onClose={() => setComparePair(null)} onCopy={copyAcross} />
       <PropertiesDialog props={props} onClose={() => setProps(null)} />
       <TransferDialog
         active={transferring}

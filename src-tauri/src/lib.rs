@@ -14,6 +14,12 @@ use tauri::{AppHandle, Emitter, Runtime, State};
 mod drag_out;
 mod extras;
 mod uninstall;
+mod tags;
+mod trash_bin;
+mod tools;
+mod terminal;
+#[cfg(target_os = "macos")]
+mod share;
 
 // ---------- Types sent to the UI ----------
 
@@ -28,6 +34,8 @@ pub struct Entry {
     extension: String,
     hidden: bool,
     readonly: bool,
+    /// Finder tags (coloured dots).
+    tags: Vec<tags::Tag>,
 }
 
 #[derive(Serialize)]
@@ -85,6 +93,7 @@ fn to_entry(path: &Path) -> Option<Entry> {
         modified: ms(meta.modified()),
         created: ms(meta.created()),
         readonly: meta.permissions().readonly(),
+        tags: tags::read_tags(path),
     })
 }
 
@@ -1346,11 +1355,46 @@ async fn start_drag_out(app: AppHandle, window: tauri::WebviewWindow, paths: Vec
     }
 }
 
+/// Started at login by "Open Pane when you log in": start with the window hidden.
+#[tauri::command]
+fn launched_in_background() -> bool {
+    std::env::args().any(|a| a == "--background")
+}
+
+/// Shares files with AirDrop, Mail or Messages (`service`), or shows the macOS Share menu
+/// at the pointer when `service` is empty.
+#[tauri::command]
+async fn share_files(app: AppHandle, window: tauri::WebviewWindow, paths: Vec<String>, service: Option<String>) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let ns_window = window.ns_window().map_err(err)? as usize;
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.run_on_main_thread(move || {
+            let r = match service.as_deref().filter(|s| !s.is_empty()) {
+                Some(s) => share::share_with(s, &paths),
+                // SAFETY: the pointer comes from Tauri's live main window, used on the main thread.
+                None => unsafe { share::share_menu(ns_window as *mut std::ffi::c_void, &paths) },
+            };
+            let _ = tx.send(r);
+        })
+        .map_err(err)?;
+        rx.recv().map_err(err)?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, window, paths, service);
+        Err("Sharing only works on macOS.".into())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--background"])))
+        .manage(terminal::Terminals::default())
         .manage(TransferState::default())
         .manage(extras::SizeState::default())
         .manage(extras::ScanState::default())
@@ -1398,10 +1442,46 @@ pub fn run() {
             extras::clean_mac_clutter,
             extras::read_text,
             uninstall::scan_app,
-            uninstall::uninstall_app
+            uninstall::uninstall_app,
+            uninstall::find_orphans,
+            tags::set_tag,
+            tags::tagged_files,
+            trash_bin::trash_info,
+            trash_bin::put_back,
+            trash_bin::empty_trash,
+            tools::quick_look,
+            tools::alias_on_desktop,
+            tools::image_tool,
+            tools::pdf_combine,
+            tools::pdf_split,
+            tools::spotlight_search,
+            tools::media_info,
+            tools::compare_folders,
+            tools::ensure_dir,
+            tools::connect_server,
+            tools::disk_map,
+            terminal::term_open,
+            terminal::term_write,
+            terminal::term_resize,
+            terminal::term_cd,
+            terminal::term_close,
+            share_files,
+            launched_in_background
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Pane");
+        .build(tauri::generate_context!())
+        .expect("error while running Pane")
+        .run(|_app, _event| {
+            // Clicking Pane in the Dock while its window is hidden (it keeps running in the
+            // background for the global shortcut) brings the window back.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { has_visible_windows: false, .. } = _event {
+                if let Some(w) = tauri::Manager::get_webview_window(_app, "main") {
+                    let _ = w.show();
+                    let _ = w.unminimize();
+                    let _ = w.set_focus();
+                }
+            }
+        });
 }
 
 #[cfg(test)]

@@ -247,8 +247,149 @@ pub async fn uninstall_app(paths: Vec<String>) -> Result<Vec<(String, String)>, 
     .map_err(err)
 }
 
+// ---------- Leftovers of apps that are already gone ----------
+
+/// Files in ~/Library named after an app that isn't installed any more.
+#[derive(Serialize)]
+pub struct Orphan {
+    /// The app's ID, e.g. com.brave.Browser.
+    id: String,
+    items: Vec<Leftover>,
+    size: u64,
+    /// Another app from the same company is installed (com.google.…), so this may still be
+    /// in use by it: not ticked by default.
+    same_company: bool,
+}
+
+/// Turns a file name in ~/Library into the app ID it's named after, if it looks like one:
+/// "com.brave.Browser.plist" → "com.brave.Browser", "ABCDE12345.com.foo.Bar" → "com.foo.Bar".
+pub(crate) fn id_from_name(name: &str) -> Option<String> {
+    let mut n = name.to_string();
+    for suffix in [".plist", ".savedState", ".binarycookies", ".sfl2", ".sfl3"] {
+        if let Some(s) = n.strip_suffix(suffix) {
+            n = s.to_string();
+        }
+    }
+    // Group containers start with a 10-character team ID; "group." prefixes too.
+    let parts: Vec<&str> = n.split('.').collect();
+    let mut parts: &[&str] = &parts;
+    if parts.first().is_some_and(|p| p.len() == 10 && p.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())) {
+        parts = &parts[1..];
+    }
+    if parts.first() == Some(&"group") {
+        parts = &parts[1..];
+    }
+    let ok_part = |p: &&str| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    let tlds = ["com", "org", "net", "io", "co", "de", "app", "me", "dev", "us", "uk", "fr", "jp", "cn", "ru", "info", "tv", "ai", "so", "sh", "ch", "nl", "se", "in", "at"];
+    if parts.len() < 3 || !parts.iter().all(ok_part) || !tlds.contains(&parts[0].to_lowercase().as_str()) {
+        return None;
+    }
+    Some(parts.join("."))
+}
+
+fn installed_ids() -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    // Spotlight knows every app on the Mac; ask it for their IDs.
+    if let Ok(out) = Command::new("/usr/bin/mdfind").arg("kMDItemContentType == 'com.apple.application-bundle'").output() {
+        let apps: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(|s| s.to_string()).collect();
+        for chunk in apps.chunks(200) {
+            if let Ok(o) = Command::new("/usr/bin/mdls").args(["-raw", "-nullMarker", "", "-name", "kMDItemCFBundleIdentifier"]).args(chunk).output() {
+                ids.extend(String::from_utf8_lossy(&o.stdout).split('\0').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+            }
+        }
+    }
+    // Plus the usual app folders directly, in case Spotlight is off.
+    let home = dirs::home_dir().unwrap_or_default();
+    for dir in [PathBuf::from("/Applications"), PathBuf::from("/Applications/Utilities"), home.join("Applications")] {
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            if e.path().extension().is_some_and(|x| x == "app") {
+                if let Ok(i) = read_info(&e.path()) {
+                    ids.push(i.bundle_id);
+                }
+            }
+        }
+    }
+    ids.iter().map(|s| s.to_lowercase()).collect()
+}
+
+/// Is `id` used by an installed app (its own ID, a helper's, or the app's group)?
+pub(crate) fn in_use(id: &str, installed: &[String]) -> bool {
+    let id = id.to_lowercase();
+    installed.iter().any(|a| a == &id || id.starts_with(&format!("{a}.")) || a.starts_with(&format!("{id}.")))
+}
+
+fn company(id: &str) -> String {
+    id.to_lowercase().split('.').take(2).collect::<Vec<_>>().join(".")
+}
+
+/// Looks through ~/Library for files left by apps that are no longer installed.
+#[tauri::command]
+pub async fn find_orphans() -> Result<Vec<Orphan>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let installed = installed_ids();
+        let companies: Vec<String> = installed.iter().map(|i| company(i)).collect();
+        let lib = dirs::home_dir().ok_or("No home folder")?.join("Library");
+        let mut by_id: std::collections::BTreeMap<String, Vec<Leftover>> = std::collections::BTreeMap::new();
+        for place in USER_PLACES {
+            if place.starts_with("Logs/DiagnosticReports") {
+                continue;
+            }
+            for e in fs::read_dir(lib.join(place)).into_iter().flatten().flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                let Some(id) = id_from_name(&name) else { continue };
+                let lower = id.to_lowercase();
+                if lower.starts_with("com.apple.") || lower.starts_with("apple.") || in_use(&id, &installed) {
+                    continue;
+                }
+                let p = e.path();
+                let size = match fs::symlink_metadata(&p) {
+                    Ok(m) if m.is_dir() => dir_size(&p, &|| false).unwrap_or(0),
+                    Ok(m) => m.len(),
+                    Err(_) => continue,
+                };
+                by_id.entry(id).or_default().push(Leftover {
+                    path: p.to_string_lossy().to_string(),
+                    size,
+                    place: place.to_string(),
+                    by_id: true,
+                    suggested: false,
+                    needs_admin: false,
+                });
+            }
+        }
+        let mut out: Vec<Orphan> = by_id
+            .into_iter()
+            .map(|(id, items)| {
+                let same_company = companies.contains(&company(&id));
+                let items: Vec<Leftover> = items.into_iter().map(|mut l| { l.suggested = !same_company; l }).collect();
+                Orphan { size: items.iter().map(|l| l.size).sum(), same_company, id, items }
+            })
+            .collect();
+        out.sort_by(|a, b| b.size.cmp(&a.size));
+        Ok(out)
+    })
+    .await
+    .map_err(err)?
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn orphan_ids() {
+        assert_eq!(id_from_name("com.brave.Browser.plist").as_deref(), Some("com.brave.Browser"));
+        assert_eq!(id_from_name("com.brave.Browser.savedState").as_deref(), Some("com.brave.Browser"));
+        assert_eq!(id_from_name("UBF8T346G9.com.microsoft.Office").as_deref(), Some("com.microsoft.Office"));
+        assert_eq!(id_from_name("group.com.example.App").as_deref(), Some("com.example.App"));
+        assert_eq!(id_from_name("Google"), None);
+        assert_eq!(id_from_name("Some Folder.with.dots"), None);
+        assert_eq!(id_from_name("x.y"), None);
+        let installed = vec!["com.example.app".to_string()];
+        assert!(in_use("com.example.App", &installed));
+        assert!(in_use("com.example.App.helper", &installed));
+        assert!(!in_use("com.example.Other", &installed));
+        assert_eq!(company("com.Google.Chrome"), "com.google");
+    }
+
     use super::*;
 
     #[test]

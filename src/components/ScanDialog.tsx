@@ -5,6 +5,7 @@ import {
 import { api } from "../api";
 import type { FileInfo } from "../api";
 import { baseName, dateTime, sizeHuman } from "../format";
+import { DiskMap } from "./DiskMap";
 
 export type ScanMode = "duplicates" | "biggest";
 
@@ -25,7 +26,7 @@ export function ScanDialog({ scan, onClose, onShow, onTrash }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [groups, setGroups] = useState<FileInfo[][]>([]);
   const [big, setBig] = useState<{ files: FileInfo[]; children: FileInfo[] } | null>(null);
-  const [tab, setTab] = useState<"files" | "children">("files");
+  const [tab, setTab] = useState<"files" | "children" | "map">("files");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [nonce, setNonce] = useState(0);
   const id = useRef(0);
@@ -91,11 +92,13 @@ export function ScanDialog({ scan, onClose, onShow, onTrash }: Props) {
             )}
             {!busy && !error && scan.mode === "biggest" && big && (
               <>
-                <TabList selectedValue={tab} onTabSelect={(_, d) => setTab(d.value as "files" | "children")} size="small">
+                <TabList selectedValue={tab} onTabSelect={(_, d) => setTab(d.value as "files" | "children" | "map")} size="small">
                   <Tab value="files">Biggest files</Tab>
                   <Tab value="children">Items in {baseName(scan.root)}</Tab>
+                  <Tab value="map">Map</Tab>
                 </TabList>
-                <div className="scan-list">
+                {tab === "map" && <DiskMap root={scan.root} onShow={onShow} />}
+                {tab !== "map" && <div className="scan-list">
                   {tab === "files" && (big.files.length ? big.files.map((f) => fileRow(f)) : <div className="scan-busy">No files.</div>)}
                   {tab === "children" && big.children.map((c) => (
                     <div className="scan-row" key={c.path}>
@@ -105,7 +108,7 @@ export function ScanDialog({ scan, onClose, onShow, onTrash }: Props) {
                       <Button size="small" appearance="subtle" onClick={() => onShow(c.path)}>Show</Button>
                     </div>
                   ))}
-                </div>
+                </div>}
               </>
             )}
           </DialogContent>

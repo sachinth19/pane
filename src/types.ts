@@ -1,4 +1,4 @@
-export type SortKey = "name" | "modified" | "type" | "size" | "folder";
+export type SortKey = "name" | "modified" | "type" | "size" | "folder" | "created" | "tags" | "dimensions" | "duration";
 /** View sizes, biggest first (the order Cmd/Ctrl + scroll steps through), like Windows. */
 export type ViewMode = "xl" | "large" | "medium" | "small" | "list" | "details";
 export const VIEW_ORDER: ViewMode[] = ["xl", "large", "medium", "small", "list", "details"];

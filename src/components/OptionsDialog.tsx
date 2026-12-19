@@ -3,6 +3,7 @@ import {
   Dialog, DialogSurface, DialogBody, DialogTitle, DialogContent, DialogActions, Button, Checkbox, Select, Label, Slider,
 } from "@fluentui/react-components";
 import { getVersion } from "@tauri-apps/api/app";
+import { enable as enableLogin, disable as disableLogin, isEnabled as loginEnabled } from "@tauri-apps/plugin-autostart";
 import { api, inTauri } from "../api";
 import type { Settings } from "../settings";
 import type { ViewMode } from "../types";
@@ -24,12 +25,14 @@ export function OptionsDialog(p: Props) {
   const [version, setVersion] = useState("");
   const [ds, setDs] = useState<{ network: boolean; usb: boolean } | null>(null);
   const [dsChanged, setDsChanged] = useState(false);
+  const [atLogin, setAtLogin] = useState(false);
 
   useEffect(() => {
     if (!p.open) return;
     setDsChanged(false);
     if (inTauri) getVersion().then(setVersion).catch(() => {});
     api.dsStoreSettings().then(setDs).catch(() => setDs(null));
+    if (inTauri) loginEnabled().then(setAtLogin).catch(() => {});
   }, [p.open]);
 
   const setDsStore = async (next: { network: boolean; usb: boolean }) => {
@@ -74,6 +77,25 @@ export function OptionsDialog(p: Props) {
                 <Label htmlFor="opt-glass">Solid</Label>
               </div>
             )}
+
+            <h3>Opening Pane</h3>
+            <div className="options-row">
+              <Label htmlFor="opt-key">Shortcut to bring up Pane from any app:</Label>
+              <Select id="opt-key" value={s.globalShortcut} onChange={(_, d) => p.onChange({ globalShortcut: d.value })}>
+                <option value="">None</option>
+                <option value="Alt+E">⌥E</option>
+                <option value="Control+Alt+E">⌃⌥E</option>
+                <option value="Super+Alt+E">⌘⌥E</option>
+                <option value="CommandOrControl+Shift+E">⌘⇧E</option>
+              </Select>
+            </div>
+            <Checkbox checked={s.keepRunning} onChange={(_, d) => p.onChange({ keepRunning: !!d.checked })}
+              label="Keep Pane running when its window is closed, so the shortcut opens it instantly" />
+            <Checkbox checked={atLogin} onChange={async (_, d) => {
+              const on = !!d.checked;
+              try { if (on) await enableLogin(); else await disableLogin(); setAtLogin(on); }
+              catch (e) { p.onError(`Couldn't change that. ${String(e)}`); }
+            }} label="Open Pane in the background when you log in" />
 
             <h3>General</h3>
             <Checkbox checked={s.reopenTabs} onChange={(_, d) => p.onChange({ reopenTabs: !!d.checked })} label="Reopen my tabs when Pane starts" />

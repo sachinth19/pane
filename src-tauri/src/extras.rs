@@ -313,6 +313,13 @@ pub struct ScanState {
     current: AtomicU64,
 }
 
+impl ScanState {
+    /// The newest scan's number; older scans stop when it changes.
+    pub(crate) fn current(&self) -> &AtomicU64 {
+        &self.current
+    }
+}
+
 #[derive(Serialize, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FileInfo {
     size: u64,

@@ -8,7 +8,14 @@ import {
   FolderZip20Regular, ArrowExportUp20Regular, DocumentText20Regular, Table20Regular, SlideText20Regular,
   TextDescription20Regular, AddCircle20Regular, AppsListDetail20Regular,
 } from "@fluentui/react-icons";
-import type { AppInfo, NewFileKind } from "../api";
+import type { AppInfo, ImageOp, NewFileKind, Tag } from "../api";
+import {
+  Share20Regular, Send20Regular, Tag20Regular, Image20Regular, DocumentPdf20Regular, ArrowUndo20Regular as PutBack20,
+  RotateLeft20Regular, RotateRight20Regular, FlipHorizontal20Regular, ResizeImage20Regular, ArrowSwap20Regular,
+  LocationOff20Regular, Circle12Filled, Mail20Regular, Chat20Regular, Wifi120Regular, Desktop20Regular,
+  ArrowDownload20Regular, DocumentText20Regular as Docs20, MoreHorizontal20Regular, Checkmark12Regular, Delete20Regular as Bin20,
+  LayerDiagonal20Regular,
+} from "@fluentui/react-icons";
 import { AppIcon } from "../fileIcons";
 
 export interface ContextMenuState { x: number; y: number; onItem: boolean }
@@ -56,6 +63,52 @@ interface Props {
   onUninstall: () => void;
   onExtract: () => void;
   onCompress: () => void;
+  /** Looking at the Trash: items can be put back, and the Trash emptied. */
+  inTrash: boolean;
+  onPutBack: () => void;
+  onEmptyTrash: () => void;
+  /** service: "airdrop" | "mail" | "messages"; none for the full Share menu. */
+  onShare: (service?: string) => void;
+  onSendTo: (where: SendTo) => void;
+  /** Every selected item is a picture (rotate, resize, convert…). */
+  imagesOnly: boolean;
+  onImage: (op: ImageOp, format?: string) => void;
+  /** The selection can become one PDF (PDFs and pictures). */
+  canCombinePdf: boolean;
+  /** Exactly one PDF is selected. */
+  canSplitPdf: boolean;
+  onCombinePdf: () => void;
+  onSplitPdf: () => void;
+  /** Tags on the selection: "all" items have it, "some", or none. */
+  tagState: Record<string, "all" | "some">;
+  onTag: (tag: Tag, on: boolean) => void;
+  onNewTag: () => void;
+  onOrganise: () => void;
+  /** This folder is a real folder (not This PC, the Trash or a tag list). */
+  realFolder: boolean;
+}
+
+export type SendTo = "desktop-alias" | "zip" | "documents" | "downloads" | "desktop" | "mail";
+
+/** Finder's standard tag colours, in Finder's order. */
+export const TAG_COLORS: { name: string; color: number; hex: string }[] = [
+  { name: "Red", color: 6, hex: "#FF3B30" },
+  { name: "Orange", color: 7, hex: "#FF9500" },
+  { name: "Yellow", color: 5, hex: "#FFCC00" },
+  { name: "Green", color: 2, hex: "#34C759" },
+  { name: "Blue", color: 4, hex: "#007AFF" },
+  { name: "Purple", color: 3, hex: "#AF52DE" },
+  { name: "Gray", color: 1, hex: "#8E8E93" },
+];
+export const tagHex = (color: number) => TAG_COLORS.find((t) => t.color === color)?.hex ?? "#8E8E93";
+
+function Sub({ icon, label, children }: { icon: React.ReactElement; label: string; children: React.ReactNode }) {
+  return (
+    <Menu positioning={{ position: "after", align: "top" }}>
+      <MenuTrigger disableButtonEnhancement><MenuItem icon={icon}>{label}</MenuItem></MenuTrigger>
+      <MenuPopover><MenuList>{children}</MenuList></MenuPopover>
+    </Menu>
+  );
 }
 
 /** New ▸ submenu, like Windows: folder plus common document types. */
@@ -146,6 +199,58 @@ export function ContextMenu(p: Props) {
             {p.singleFolder && <MenuItem icon={<TabAdd20Regular />} onClick={p.onOpenInNewTab}>Open in new tab</MenuItem>}
             {p.inSearch && p.single && <MenuItem icon={<FolderOpen20Regular />} onClick={p.onOpenLocation}>Open file location</MenuItem>}
             {openWith}
+            {p.inTrash && <MenuItem icon={<PutBack20 />} onClick={p.onPutBack}>Put back</MenuItem>}
+            <Sub icon={<Share20Regular />} label="Share">
+              <MenuItem icon={<Wifi120Regular />} onClick={() => p.onShare("airdrop")}>AirDrop</MenuItem>
+              <MenuItem icon={<Mail20Regular />} onClick={() => p.onShare("mail")}>Mail</MenuItem>
+              <MenuItem icon={<Chat20Regular />} onClick={() => p.onShare("messages")}>Messages</MenuItem>
+              <MenuDivider />
+              <MenuItem icon={<MoreHorizontal20Regular />} onClick={() => p.onShare()}>More…</MenuItem>
+            </Sub>
+            <Sub icon={<Send20Regular />} label="Send to">
+              <MenuItem icon={<FolderZip20Regular />} onClick={() => p.onSendTo("zip")}>Compressed (zipped) folder</MenuItem>
+              <MenuItem icon={<Desktop20Regular />} onClick={() => p.onSendTo("desktop-alias")}>Desktop (create shortcut)</MenuItem>
+              <MenuItem icon={<Mail20Regular />} onClick={() => p.onSendTo("mail")}>Mail recipient</MenuItem>
+              <MenuDivider />
+              <MenuItem icon={<Desktop20Regular />} onClick={() => p.onSendTo("desktop")}>Desktop (copy)</MenuItem>
+              <MenuItem icon={<Docs20 />} onClick={() => p.onSendTo("documents")}>Documents (copy)</MenuItem>
+              <MenuItem icon={<ArrowDownload20Regular />} onClick={() => p.onSendTo("downloads")}>Downloads (copy)</MenuItem>
+            </Sub>
+            <Sub icon={<Tag20Regular />} label="Tags">
+              {TAG_COLORS.map((t) => {
+                const st = p.tagState[t.name];
+                return (
+                  <MenuItem key={t.name} icon={<Circle12Filled style={{ color: t.hex }} />} secondaryContent={st === "all" ? <Checkmark12Regular /> : st === "some" ? "–" : undefined}
+                    onClick={() => p.onTag({ name: t.name, color: t.color }, st !== "all")}>
+                    {t.name}
+                  </MenuItem>
+                );
+              })}
+              {Object.keys(p.tagState).filter((n) => !TAG_COLORS.some((t) => t.name === n)).map((n) => (
+                <MenuItem key={n} icon={<Circle12Filled style={{ color: "transparent", border: "1px solid var(--muted)", borderRadius: 6 }} />} secondaryContent={p.tagState[n] === "all" ? <Checkmark12Regular /> : "–"}
+                  onClick={() => p.onTag({ name: n, color: 0 }, p.tagState[n] !== "all")}>{n}</MenuItem>
+              ))}
+              <MenuDivider />
+              <MenuItem onClick={p.onNewTag}>New tag…</MenuItem>
+            </Sub>
+            {p.imagesOnly && (
+              <Sub icon={<Image20Regular />} label="Image">
+                <MenuItem icon={<RotateLeft20Regular />} onClick={() => p.onImage("rotate-left")}>Rotate left</MenuItem>
+                <MenuItem icon={<RotateRight20Regular />} onClick={() => p.onImage("rotate-right")}>Rotate right</MenuItem>
+                <MenuItem icon={<FlipHorizontal20Regular />} onClick={() => p.onImage("flip")}>Flip horizontally</MenuItem>
+                <MenuDivider />
+                <MenuItem icon={<ResizeImage20Regular />} onClick={() => p.onImage("resize")}>Resize…</MenuItem>
+                <Sub icon={<ArrowSwap20Regular />} label="Convert to">
+                  <MenuItem onClick={() => p.onImage("convert", "jpeg")}>JPEG (.jpg)</MenuItem>
+                  <MenuItem onClick={() => p.onImage("convert", "png")}>PNG</MenuItem>
+                  <MenuItem onClick={() => p.onImage("convert", "heic")}>HEIC</MenuItem>
+                  <MenuItem onClick={() => p.onImage("convert", "tiff")}>TIFF</MenuItem>
+                </Sub>
+                <MenuItem icon={<LocationOff20Regular />} onClick={() => p.onImage("strip-location")}>Remove location data</MenuItem>
+              </Sub>
+            )}
+            {p.canCombinePdf && <MenuItem icon={<LayerDiagonal20Regular />} onClick={p.onCombinePdf}>{p.single ? "Make a PDF" : "Combine into one PDF"}</MenuItem>}
+            {p.canSplitPdf && <MenuItem icon={<DocumentPdf20Regular />} onClick={p.onSplitPdf}>Split into pages</MenuItem>}
             {p.isArchive && <MenuItem icon={<ArrowExportUp20Regular />} onClick={p.onExtract}>Extract here</MenuItem>}
             {p.isApp && <MenuItem icon={<AppsListDetail20Regular />} onClick={p.onUninstall}>Uninstall…</MenuItem>}
             <MenuItem icon={<FolderZip20Regular />} onClick={p.onCompress}>Compress to ZIP file…</MenuItem>
@@ -171,8 +276,10 @@ export function ContextMenu(p: Props) {
             <MenuItem icon={<ClipboardPaste20Regular />} secondaryContent="Ctrl+V" disabled={!p.canPaste} onClick={p.onPaste}>Paste</MenuItem>
             {p.undoLabel && <MenuItem icon={<ArrowUndo20Regular />} secondaryContent="Ctrl+Z" onClick={p.onUndo}>{p.undoLabel}</MenuItem>}
             <MenuDivider />
-            <NewMenu onNewFolder={p.onNewFolder} onNewKind={p.onNewKind} />
-            <OpenIn devApps={p.devApps} onOpenIn={p.onOpenIn} here />
+            {p.inTrash && <MenuItem icon={<Bin20 />} onClick={p.onEmptyTrash}>Empty Trash…</MenuItem>}
+            {p.realFolder && <NewMenu onNewFolder={p.onNewFolder} onNewKind={p.onNewKind} />}
+            {p.realFolder && <OpenIn devApps={p.devApps} onOpenIn={p.onOpenIn} here />}
+            {p.realFolder && <MenuItem icon={<LayerDiagonal20Regular />} onClick={p.onOrganise}>Organise this folder…</MenuItem>}
             <MenuDivider />
             {p.currentIsFavorite
               ? <MenuItem icon={<StarDismiss20Regular />} onClick={p.onToggleCurrentFavorite}>Remove this folder from Favourites</MenuItem>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowUp20Regular, Dismiss20Regular, ArrowClockwise20Regular } from "@fluentui/react-icons";
+import { ArrowUp20Regular, Dismiss20Regular, ArrowClockwise20Regular, BranchCompare20Regular } from "@fluentui/react-icons";
 import { api } from "../api";
 import type { Entry } from "../api";
 import { FileView } from "./FileView";
@@ -16,6 +16,8 @@ interface Props {
   onStartDrag: (e: React.MouseEvent, paths: string[], entries: Entry[]) => void;
   /** Open the item's folder in the main (left) side. */
   onOpenInMain: (path: string) => void;
+  /** Compare this folder with the one on the left. */
+  onCompare: () => void;
 }
 
 /** The right-hand side of split view: a second folder, to drag and copy between the two. */
@@ -76,6 +78,7 @@ export function SplitPane(p: Props) {
         <button className="split-path" title={`${p.path}\nClick to open this folder on the left`} onClick={() => p.onOpenInMain(p.path)}>
           {baseName(p.path)}
         </button>
+        <button className="split-compare" title="Compare with the folder on the left" onClick={p.onCompare}><BranchCompare20Regular /><span>Compare</span></button>
         <button className="icon-btn" title="Close split view" onClick={p.onClose}><Dismiss20Regular /></button>
       </div>
       <FileView

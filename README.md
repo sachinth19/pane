@@ -57,6 +57,18 @@ whether Pane may access it — click **Allow**. To allow everything at once, add
 - **Text and code previews** with syntax colours
 - **Glass look**: see-through window with your desktop blurred behind it
 - **Automatic updates**
+- **Quick Look** with Space, **open Pane from anywhere** with ⌥E, and **Go to anything** with Ctrl+K
+- **Terminal panel** that follows the folder you're in
+- **Share ▸** (AirDrop, Messages, Mail) and Windows-style **Send to ▸**
+- **Trash** in the sidebar with **Put back**
+- **Image tools**: rotate, resize, HEIC to JPG/PNG, remove location data
+- **PDF tools**: combine, pictures to PDF, split pages
+- **Search filters**, search inside files, and **saved searches**
+- **Finder tags** with colour dots, and extra Details columns (date created, tags, dimensions, length)
+- **Compare folders** and copy the newer files across
+- **Organise** a messy folder by type or by month
+- **Disk usage map** and **leftovers of deleted apps**
+- **Connect to server**: SMB, AFP, NFS, FTP, WebDAV, SFTP
 
 ### Everything else
 
@@ -103,6 +115,11 @@ whether Pane may access it — click **Allow**. To allow everything at once, add
 | Alt+Shift+P | Show / hide the Details pane |
 | Arrows, Shift+Arrows, Home, End | Move / extend selection |
 | Type a letter | Jump to an item starting with it |
+| Space | Quick Look |
+| Ctrl+K | Go to anything: folders and commands |
+| Ctrl+Shift+K | Connect to server |
+| Ctrl+` | Show / hide the terminal |
+| ⌥E (anywhere) | Open Pane (change it in Options) |
 
 Cmd works in place of Ctrl too, except Cmd+W, which macOS uses to close the window.
 

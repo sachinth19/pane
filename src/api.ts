@@ -13,7 +13,12 @@ export interface Entry {
   extension: string;
   hidden: boolean;
   readonly: boolean;
+  /** Finder tags. Missing in older data, so treat as optional. */
+  tags?: Tag[];
 }
+
+/** A Finder tag: colour 0 none, 1 grey, 2 green, 3 purple, 4 blue, 5 yellow, 6 red, 7 orange. */
+export interface Tag { name: string; color: number }
 
 export interface Location {
   name: string;
@@ -100,6 +105,36 @@ export const api = {
   scanApp: (path: string) => call<AppScan>("scan_app", { path }),
   /** Moves the items to the Trash; returns [item, reason] for any that failed. */
   uninstallApp: (paths: string[]) => call<[string, string][]>("uninstall_app", { paths }),
+  findOrphans: () => call<Orphan[]>("find_orphans"),
+  setTag: (paths: string[], tag: Tag, on: boolean) => call<void>("set_tag", { paths, tag, on }),
+  taggedFiles: (name: string) => call<Entry[]>("tagged_files", { name }),
+  trashInfo: () => call<{ path: string; origins: Record<string, string> }>("trash_info"),
+  /** Returns [item, reason] for any that couldn't go back. */
+  putBack: (paths: string[]) => call<[string, string][]>("put_back", { paths }),
+  emptyTrash: () => call<void>("empty_trash"),
+  /** Opens (or closes) Quick Look; returns whether it's showing. */
+  quickLook: (paths: string[]) => call<boolean>("quick_look", { paths }),
+  aliasOnDesktop: (paths: string[]) => call<void>("alias_on_desktop", { paths }),
+  imageTool: (paths: string[], op: ImageOp, size?: number, format?: string) =>
+    call<string[]>("image_tool", { paths, op, size: size ?? null, format: format ?? null }),
+  pdfCombine: (paths: string[]) => call<string>("pdf_combine", { paths }),
+  pdfSplit: (path: string) => call<string[]>("pdf_split", { path }),
+  spotlightSearch: (root: string, query: string) => call<Entry[]>("spotlight_search", { root, query }),
+  mediaInfo: (paths: string[]) => call<Record<string, MediaInfo>>("media_info", { paths }),
+  compareFolders: (left: string, right: string, deep: boolean) => call<Diff[]>("compare_folders", { left, right, deep }),
+  ensureDir: (path: string) => call<void>("ensure_dir", { path }),
+  /** Returns the folder to open (SFTP), or null when macOS mounts it (it appears under This PC). */
+  connectServer: (url: string, password?: string) => call<string | null>("connect_server", { url, password: password ?? null }),
+  diskMap: (root: string, id: number) => call<MapNode>("disk_map", { root, id }),
+  termOpen: (cwd: string, cols: number, rows: number) => call<number>("term_open", { cwd, cols, rows }),
+  termWrite: (id: number, data: string) => call<void>("term_write", { id, data }),
+  termResize: (id: number, cols: number, rows: number) => call<void>("term_resize", { id, cols, rows }),
+  /** Follows the folder open in Pane, only while the shell is at its prompt. */
+  termCd: (id: number, path: string) => call<boolean>("term_cd", { id, path }),
+  termClose: (id: number) => call<void>("term_close", { id }),
+  /** service: "airdrop" | "mail" | "messages"; leave it out for the full Share menu. */
+  shareFiles: (paths: string[], service?: string) => call<void>("share_files", { paths, service: service ?? null }),
+  launchedInBackground: () => call<boolean>("launched_in_background"),
   readText: (path: string, max: number) => call<{ text: string; truncated: boolean; binary: boolean }>("read_text", { path, max }),
 };
 
@@ -123,6 +158,30 @@ export interface AppScan {
   running: boolean;
   protected: string | null;
 }
+
+export type ImageOp = "rotate-left" | "rotate-right" | "flip" | "resize" | "convert" | "strip-location";
+
+export interface Orphan {
+  id: string;
+  items: Leftover[];
+  size: number;
+  /** Another app from the same company is installed, so it may still be in use. */
+  same_company: boolean;
+}
+
+export interface MediaInfo { width?: number | null; height?: number | null; duration?: number | null }
+
+export interface Diff {
+  rel: string;
+  is_dir: boolean;
+  status: "left" | "right" | "newer-left" | "newer-right" | "differs" | "same";
+  left_size: number | null;
+  right_size: number | null;
+  left_modified: number | null;
+  right_modified: number | null;
+}
+
+export interface MapNode { name: string; path: string; size: number; is_dir: boolean; children: MapNode[] }
 
 export type ConflictChoice = "replace" | "skip" | "newer" | "keep";
 export type NewFileKind = "txt" | "md" | "rtf" | "docx" | "xlsx" | "pptx";
@@ -423,6 +482,32 @@ async function mock(cmd: string, a: Record<string, any> = {}): Promise<unknown> 
       return { pairs, failed: [] };
     }
     case "find_conflicts": return [];
+    case "trash_info": return { path: HOME + "/.Trash", origins: { "Old draft.docx": HOME + "/Documents/Old draft.docx" } };
+    case "tagged_files": return (mockFs[HOME + "/Documents"] ?? []).slice(3, 5);
+    case "media_info": return {};
+    case "find_orphans": return [
+      { id: "com.brave.Browser", size: 1_400_000_000, same_company: false, items: [
+        { path: HOME + "/Library/Application Support/BraveSoftware", size: 1_380_000_000, place: "Application Support", by_id: true, suggested: true, needs_admin: false },
+        { path: HOME + "/Library/Caches/com.brave.Browser", size: 20_000_000, place: "Caches", by_id: true, suggested: true, needs_admin: false } ] },
+      { id: "com.google.Keystone", size: 12_000_000, same_company: true, items: [
+        { path: HOME + "/Library/Caches/com.google.Keystone", size: 12_000_000, place: "Caches", by_id: true, suggested: false, needs_admin: false } ] },
+    ];
+    case "compare_folders": return [
+      { rel: "Report.docx", is_dir: false, status: "newer-left", left_size: 48000, right_size: 41000, left_modified: Date.now(), right_modified: Date.now() - 86400000 },
+      { rel: "Budget 2026.xlsx", is_dir: false, status: "same", left_size: 48000, right_size: 48000, left_modified: Date.now(), right_modified: Date.now() },
+      { rel: "Photos/IMG_0001.jpg", is_dir: false, status: "left", left_size: 2400000, right_size: null, left_modified: Date.now(), right_modified: null },
+      { rel: "Notes.txt", is_dir: false, status: "right", left_size: null, right_size: 3000, left_modified: null, right_modified: Date.now() },
+    ];
+    case "biggest_files": return { files: [{ path: HOME + "/Movies/Holiday.mov", size: 8.2e9, modified: Date.now(), is_dir: false }],
+      children: [{ path: HOME + "/Library", size: 48e9, modified: Date.now(), is_dir: true }] };
+    case "disk_map": return { name: "you", path: HOME, size: 120e9, is_dir: true, children: [
+      { name: "Library", path: HOME + "/Library", size: 48e9, is_dir: true, children: [
+        { name: "Application Support", path: "", size: 30e9, is_dir: true, children: [] }, { name: "Caches", path: "", size: 12e9, is_dir: true, children: [] } ] },
+      { name: "Movies", path: HOME + "/Movies", size: 32e9, is_dir: true, children: [] },
+      { name: "Documents", path: HOME + "/Documents", size: 22e9, is_dir: true, children: [
+        { name: "Projects", path: "", size: 14e9, is_dir: true, children: [] } ] },
+      { name: "Downloads", path: HOME + "/Downloads", size: 12e9, is_dir: true, children: [] },
+      { name: "Pictures", path: HOME + "/Pictures", size: 6e9, is_dir: true, children: [] } ] };
     case "scan_app": {
       const lib = HOME + "/Library";
       return {

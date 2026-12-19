@@ -51,13 +51,22 @@ export interface Crumb { label: string; path: string }
 
 /** The virtual "This PC" page (drives and main folders). */
 export const THIS_PC = "::thispc";
+/** "::tag:Red" lists everything tagged Red. */
+export const TAG_PREFIX = "::tag:";
+/** Pages that aren't real folders (This PC, tag lists): nothing can be created or dropped there. */
+export const isVirtual = (path: string) => path.startsWith("::");
 let bootName = "Macintosh HD";
 export const setBootName = (name: string) => { bootName = name; };
 
 /** Breadcrumbs, Windows style: This PC > Macintosh HD > Users > …, or This PC > SanDisk > … for drives. */
 export function crumbs(path: string): Crumb[] {
+  // A list of everything with one tag: no folders above it.
+  if (path.startsWith(TAG_PREFIX)) return [{ label: `Tag: ${path.slice(TAG_PREFIX.length)}`, path }];
   const out: Crumb[] = [{ label: "This PC", path: THIS_PC }];
   if (path === THIS_PC || !path) return out;
+  // The Trash shows by its name, not as ".Trash" inside your home folder.
+  const trash = path.match(/^(\/Users\/[^/]+)\/\.Trash$/);
+  if (trash) return [...out, { label: "Trash", path }];
   const parts = path.split(/[\\/]/).filter(Boolean);
   if (sep(path) === "/") {
     let acc = "", start = 0;
