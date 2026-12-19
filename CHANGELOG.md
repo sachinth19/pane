@@ -7,6 +7,8 @@
 - Untick the app itself to **reset** it instead: its settings and caches go, the app stays
 - **Glass look**: Options → Appearance → Glass makes Pane see-through with your desktop blurred behind it, light or dark, with a slider from clear to solid
 - **Light / Dark / Black / Match macOS** colours in Options. Black uses true black instead of grey, and with Glass it becomes a smoky see-through black
+- **Update window**: when a new version is out, Pane shows what's new with **Update now**, **Later** and **Skip this version**, a progress bar while it downloads, and **Restart now** when it's ready. ⋯ → Check for updates shows the result in the same window
+- Release notes on GitHub now list the version's changes from this changelog
 - Built-in macOS apps are protected, files found only by name are marked so you can check them, and items in the Mac's shared Library ask for your password
 
 ## 0.5.0

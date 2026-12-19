@@ -341,14 +341,6 @@ input { font: inherit; color: inherit; }
 .pre-line { white-space: pre-line; user-select: text; }
 .muted { color: var(--muted); }
 
-.update-bar {
-  display: flex; align-items: center; gap: 10px; padding: 6px 16px; flex-shrink: 0;
-  background: var(--chrome); border-bottom: 1px solid var(--border); border-left: 3px solid var(--accent);
-}
-.update-bar.error { border-left-color: var(--close); }
-.update-bar > span { flex: 0 1 auto; }
-.update-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.update-progress { width: 160px; }
 
 .transfer-head > span { flex: 1; }
 .transfer-head { gap: 2px; }
@@ -526,3 +518,19 @@ input { font: inherit; color: inherit; }
   --border: rgb(255 255 255 / 0.08);
 }
 [data-glass][data-tint="black"] .transfer, [data-glass][data-tint="black"] .drag-label { background: rgb(12 12 14 / 0.92); }
+
+/* ---------- Update window ---------- */
+.update-title { display: flex; align-items: center; gap: 10px; }
+.update-icon { color: var(--accent); flex-shrink: 0; }
+.update-icon.good { color: #107C10; }
+.update-icon.bad { color: var(--close); }
+.update-versions { margin: 0 0 10px; }
+.update-progress-row { display: flex; align-items: center; gap: 10px; margin: 4px 0 12px; }
+.update-progress-row > :first-child { flex: 1; }
+.update-whats-new { font-size: 13px; margin: 8px 0 4px; }
+.update-notes { max-height: 260px; overflow: auto; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; line-height: 18px; user-select: text; }
+.update-notes p { margin: 4px 0; }
+.update-notes h4 { margin: 8px 0 2px; font-size: 12px; }
+.update-notes ul { margin: 4px 0; padding-left: 18px; }
+.update-notes li { margin: 2px 0; }
+.update-actions button { white-space: nowrap; }

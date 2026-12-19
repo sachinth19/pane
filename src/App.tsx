@@ -25,7 +25,7 @@ import { DetailsPane } from "./components/DetailsPane";
 import { ThisPCView } from "./components/ThisPCView";
 import { TransferDialog } from "./components/TransferDialog";
 import { FileIcon } from "./fileIcons";
-import { UpdateBar } from "./components/UpdateBar";
+import { UpdateDialog } from "./components/UpdateDialog";
 import { ConflictDialog } from "./components/ConflictDialog";
 import type { ConflictAsk } from "./components/ConflictDialog";
 import { OptionsDialog } from "./components/OptionsDialog";
@@ -1018,7 +1018,6 @@ export default function App() {
           onOptions={() => setOptionsOpen(true)}
         />
       </div>
-      <UpdateBar state={updater.state} onInstall={updater.install} onRestart={updater.restart} onDismiss={updater.dismiss} />
       <div className="main">
         <Sidebar
           locations={locations}
@@ -1158,6 +1157,15 @@ export default function App() {
         onCancelAll={cancelAllTransfers}
       />
       <ConflictDialog ask={conflictAsk} onClose={() => setConflictAsk(null)} />
+      <UpdateDialog
+        state={updater.state}
+        open={updater.open}
+        auto={updater.auto}
+        onInstall={updater.install}
+        onRestart={updater.restart}
+        onClose={updater.close}
+        onSkip={updater.skip}
+      />
       <UninstallDialog
         app={uninstallApp}
         home={home}
