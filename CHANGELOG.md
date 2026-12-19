@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1
+
+- Dragging files no longer outlines the whole folder they're already in. Only places you can actually drop on light up
+- Dragging onto **Trash** in the sidebar now says "Move to Trash"
+
 ## 0.7.0
 
 **Faster to get around**

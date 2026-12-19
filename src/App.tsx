@@ -948,12 +948,13 @@ export default function App() {
         return;
       }
       const { el, dest, fav } = findTarget(e.clientX, e.clientY, d.paths);
-      highlight(el);
       const copyMode = isCopy(e, d.paths, dest);
-      const parent = d.paths[0] ? parentOf(d.paths[0]) : null;
+      // Over the folder the items are already in, a drop does nothing: don't light it up.
+      const stays = dest != null && !copyMode && d.paths.every((p) => parentOf(p) === dest);
+      highlight(stays ? null : el);
       const label = fav ? "Add to Favourites"
-        : dest == null ? null
-        : !copyMode && dest === parent ? null
+        : dest == null || stays ? null
+        : dest === "::trash" ? "Move to Trash"
         : `${copyMode ? "Copy" : "Move"} to ${baseName(dest)}`;
       const first = findEntry(d.paths[0]);
       if (first && !ghostIconAsked.current) { ghostIconAsked.current = true; getIcon(first.path); } // ready for a drag out
@@ -1014,7 +1015,10 @@ export default function App() {
       const pos = "position" in pl ? pl.position : null;
       const x = pos ? pos.x / window.devicePixelRatio : 0, y = pos ? pos.y / window.devicePixelRatio : 0;
       if (pl.type === "over" || pl.type === "enter") {
-        highlight(findTarget(x, y, []).el);
+        const t = findTarget(x, y, []);
+        // Pane's own files coming back over the folder they came from: nothing would happen there.
+        const back = nativeOut.current != null && t.dest != null && nativeOut.current.every((p) => parentOf(p) === t.dest);
+        highlight(back ? null : t.el);
       } else if (pl.type === "drop") {
         const t = findTarget(x, y, pl.paths);
         highlight(null);
