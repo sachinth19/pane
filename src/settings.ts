@@ -14,10 +14,20 @@ export interface Settings {
   defaultView: ViewMode;
   /** Show two folders side by side. */
   split: boolean;
+  /** Light, dark, or whatever macOS uses. */
+  theme: "system" | "light" | "dark";
+  /** See-through window with the desktop blurred behind it. */
+  glass: boolean;
+  /** How solid Pane's panels are in glass mode: 0.3 (very clear) to 0.9 (almost solid). */
+  glassAlpha: number;
 }
 
 const KEY = "pane.settings";
-const DEFAULTS: Settings = { reopenTabs: true, uninstallOnDelete: true, folderSizes: true, viewPerFolder: false, defaultView: "details", split: false };
+const DEFAULTS: Settings = { reopenTabs: true, uninstallOnDelete: true, folderSizes: true, viewPerFolder: false, defaultView: "details", split: false, theme: "system", glass: false, glassAlpha: 0.6 };
+
+/** Settings as saved; also used by the window frame for the theme before the app starts. */
+export function loadSettings(): Settings { return load(); }
+export const SETTINGS_EVENT = "pane-settings";
 
 function load(): Settings {
   try {
@@ -35,6 +45,8 @@ export function useSettings() {
   const set = (patch: Partial<Settings>) => setState((s) => {
     const next = { ...s, ...patch };
     try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
+    // Let the window frame (theme, glass) follow along.
+    window.setTimeout(() => window.dispatchEvent(new CustomEvent(SETTINGS_EVENT, { detail: next })), 0);
     return next;
   });
   return [settings, set] as const;

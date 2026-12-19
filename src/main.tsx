@@ -1,19 +1,47 @@
 import React, { useEffect, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { FluentProvider, webLightTheme, webDarkTheme } from "@fluentui/react-components";
+import { getCurrentWindow, Effect, EffectState } from "@tauri-apps/api/window";
 import App from "./App";
+import { inTauri } from "./api";
+import { loadSettings, SETTINGS_EVENT } from "./settings";
+import type { Settings } from "./settings";
 import "./styles.css";
 
-/** Follows the system light / dark setting, like Windows does. */
+/** Puts the macOS frosted-glass material behind the window, or takes it away. */
+async function applyWindowLook(theme: Settings["theme"], glass: boolean) {
+  if (!inTauri) return;
+  const w = getCurrentWindow();
+  try {
+    // A fixed theme also makes the glass material light or dark to match.
+    await w.setTheme(theme === "system" ? null : theme);
+    if (glass) await w.setEffects({ effects: [Effect.UnderWindowBackground], state: EffectState.Active, radius: 10 });
+    else await w.clearEffects();
+  } catch (e) {
+    console.error("window look", e);
+  }
+}
+
+/** Light / dark (following macOS unless set in Options) and the optional glass look. */
 function Root() {
   const mq = window.matchMedia("(prefers-color-scheme: dark)");
-  const [dark, setDark] = useState(mq.matches);
+  const [systemDark, setSystemDark] = useState(mq.matches);
+  const [s, setS] = useState<Settings>(loadSettings);
   useEffect(() => {
-    const on = (e: MediaQueryListEvent) => setDark(e.matches);
+    const on = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    const onSettings = (e: Event) => setS((e as CustomEvent<Settings>).detail);
     mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
+    window.addEventListener(SETTINGS_EVENT, onSettings);
+    return () => { mq.removeEventListener("change", on); window.removeEventListener(SETTINGS_EVENT, onSettings); };
   }, []);
-  useEffect(() => { document.documentElement.dataset.theme = dark ? "dark" : "light"; }, [dark]);
+  const dark = s.theme === "dark" || (s.theme === "system" && systemDark);
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = dark ? "dark" : "light";
+    if (s.glass) root.dataset.glass = "1"; else delete root.dataset.glass;
+    root.style.setProperty("--glass", String(Math.min(0.95, Math.max(0.2, s.glassAlpha))));
+  }, [dark, s.glass, s.glassAlpha]);
+  useEffect(() => { applyWindowLook(s.theme, s.glass); }, [s.theme, s.glass]);
   return (
     <FluentProvider theme={dark ? webDarkTheme : webLightTheme} className="provider">
       <App />

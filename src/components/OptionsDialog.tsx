@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  Dialog, DialogSurface, DialogBody, DialogTitle, DialogContent, DialogActions, Button, Checkbox, Select, Label,
+  Dialog, DialogSurface, DialogBody, DialogTitle, DialogContent, DialogActions, Button, Checkbox, Select, Label, Slider,
 } from "@fluentui/react-components";
 import { getVersion } from "@tauri-apps/api/app";
 import { api, inTauri } from "../api";
@@ -45,6 +45,26 @@ export function OptionsDialog(p: Props) {
         <DialogBody>
           <DialogTitle>Options</DialogTitle>
           <DialogContent className="options">
+            <h3>Appearance</h3>
+            <div className="options-row">
+              <Label htmlFor="opt-theme">Colours:</Label>
+              <Select id="opt-theme" value={s.theme} onChange={(_, d) => p.onChange({ theme: d.value as Settings["theme"] })}>
+                <option value="system">Match macOS</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </Select>
+            </div>
+            <Checkbox checked={s.glass} onChange={(_, d) => p.onChange({ glass: !!d.checked })}
+              label="Glass: see your desktop, blurred, through Pane" />
+            {s.glass && (
+              <div className="options-row">
+                <Label htmlFor="opt-glass">Clear</Label>
+                <Slider id="opt-glass" min={20} max={90} step={5} value={Math.round(s.glassAlpha * 100)}
+                  onChange={(_, d) => p.onChange({ glassAlpha: d.value / 100 })} style={{ flex: 1 }} />
+                <Label htmlFor="opt-glass">Solid</Label>
+              </div>
+            )}
+
             <h3>General</h3>
             <Checkbox checked={s.reopenTabs} onChange={(_, d) => p.onChange({ reopenTabs: !!d.checked })} label="Reopen my tabs when Pane starts" />
             <Checkbox checked={s.folderSizes} onChange={(_, d) => p.onChange({ folderSizes: !!d.checked })} label="Show folder sizes in Details view" />

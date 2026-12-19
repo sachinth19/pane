@@ -55,6 +55,7 @@ whether Pane may access it — click **Allow**. To allow everything at once, add
 - **Find duplicate files** and **What's taking up space**
 - **Stop .DS_Store files** on network and USB drives, and remove them from a drive
 - **Text and code previews** with syntax colours
+- **Glass look**: see-through window with your desktop blurred behind it
 - **Automatic updates**
 
 ### Everything else

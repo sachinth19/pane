@@ -20,12 +20,14 @@
         "minHeight": 420,
         "center": true,
         "decorations": false,
-        "shadow": true
+        "shadow": true,
+        "transparent": true
       }
     ],
     "security": {
       "csp": null
-    }
+    },
+    "macOSPrivateApi": true
   },
   "bundle": {
     "active": true,
