@@ -1,3 +1,4 @@
+import { pointMenu } from "../menuPos";
 import { useEffect, useState } from "react";
 import { Menu, MenuPopover, MenuList, MenuItem, MenuDivider } from "@fluentui/react-components";
 import type { PositioningVirtualElement } from "@fluentui/react-components";
@@ -99,6 +100,12 @@ export function Sidebar(p: Props) {
   const [tagsOpen, setTagsOpen] = useState(true);
   const [savedOpen, setSavedOpen] = useState(true);
   const [ctx, setCtx] = useState<Ctx | null>(null);
+  // Clicking into another app closes the menu, like a native one.
+  useEffect(() => {
+    const onBlur = () => setCtx(null);
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
+  }, []);
   // Home and Applications sit under This PC, next to the drives.
   const quick = p.locations.filter((l) => l.kind !== "drive" && l.kind !== "home" && l.kind !== "applications");
   const pcPlaces = ["home", "applications"].flatMap((k) => p.locations.filter((l) => l.kind === k));
@@ -229,7 +236,7 @@ export function Sidebar(p: Props) {
       ))}
 
       {ctx && (
-        <Menu open positioning={{ target, position: "below", align: "start" }} onOpenChange={(_, d) => { if (!d.open) setCtx(null); }}>
+        <Menu open positioning={pointMenu(target)} onOpenChange={(_, d) => { if (!d.open) setCtx(null); }}>
           <MenuPopover>
             <MenuList>
               <MenuItem icon={<Open20Regular />} onClick={() => p.onNavigate(ctx.path)}>Open</MenuItem>

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.4
+
+- **Menus always fit**: right-click menus, submenus and toolbar menus open above or beside the pointer when there isn't room below, and scroll when they're taller than the window, instead of being cut off
+- **Lots of tabs**: tabs shrink to a readable size and then scroll (mouse wheel works too); the + button and window buttons stay visible, and the tab you're on is kept in view
+- **Narrow windows**: toolbar buttons drop their labels instead of squashing their icons, and the address bar keeps the folder you're in visible
+- Go to anything (Ctrl+K) and other windows fit short screens
+- Right-click menus close when you click into another app
+- Ctrl+` closes the terminal while you're typing in it; Space no longer scrolls the list when opening Quick Look
+- If the window ever hits an unexpected problem, Pane shows a Reload button instead of a blank window
+
 ## 0.7.3
 
 - **Tabs stay exactly as you left them**: coming back to a tab shows the same search results straight away (no new search), with the same items selected and the same scroll position

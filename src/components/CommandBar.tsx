@@ -1,3 +1,4 @@
+import { DROP_MENU } from "../menuPos";
 import {
   Menu, MenuTrigger, MenuPopover, MenuList, MenuItem, MenuItemRadio, MenuDivider, MenuGroupHeader,
   MenuItemCheckbox,
@@ -75,7 +76,7 @@ const SORTS: [SortKey, string][] = [["name", "Name"], ["modified", "Date modifie
 export function CommandBar(p: Props) {
   return (
     <div className="commandbar">
-      <Menu>
+      <Menu positioning={DROP_MENU}>
         <MenuTrigger>
           <button className="cmd primary" disabled={!p.canCreate}><AddCircle20Regular /><span>New</span><ChevronDown12Regular /></button>
         </MenuTrigger>
@@ -99,6 +100,7 @@ export function CommandBar(p: Props) {
       <div className="cmd-divider" />
 
       <Menu
+        positioning={DROP_MENU}
         checkedValues={{ sort: [p.sortKey], dir: [p.sortAsc ? "asc" : "desc"] }}
         onCheckedValueChange={(_, d) => {
           if (d.name === "sort") p.onSort(d.checkedItems[0] as SortKey, p.sortAsc);
@@ -119,6 +121,7 @@ export function CommandBar(p: Props) {
       </Menu>
 
       <Menu
+        positioning={DROP_MENU}
         checkedValues={{ view: [p.view], show: p.showHidden ? ["hidden"] : [], cols: p.columns }}
         onCheckedValueChange={(_, d) => {
           if (d.name === "view") p.onView(d.checkedItems[0] as ViewMode);
@@ -150,7 +153,7 @@ export function CommandBar(p: Props) {
         </MenuPopover>
       </Menu>
 
-      <Menu>
+      <Menu positioning={DROP_MENU}>
         <MenuTrigger>
           <button className="cmd icon" title="See more"><MoreHorizontal20Regular /></button>
         </MenuTrigger>

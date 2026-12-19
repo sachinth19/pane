@@ -392,6 +392,13 @@ export default function App() {
     return () => { alive = false; window.clearTimeout(t); cancel?.(); };
   }, [search, path, showHidden, searchNonce, filters.contents]);
 
+  // Clicking into another app closes an open right-click menu, like a native menu.
+  useEffect(() => {
+    const onBlur = () => setCtx(null);
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
+  }, []);
+
   // Refresh when the window regains focus, so changes made elsewhere show up.
   useEffect(() => {
     const onFocus = () => { if (path && path !== THIS_PC && !renaming) load(path); };
@@ -1190,14 +1197,14 @@ export default function App() {
   const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
   keyHandler.current = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement;
-    if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || renaming || ctx || props || error || chooseFor
-      || optionsOpen || conflictAsk || promptAsk || confirmAsk || renameItems || scan || uninstallApp
-      || paletteOpen || connectOpen || orphansOpen || organiseOpen || comparePair) return;
-    // Keys typed in the terminal panel belong to the terminal.
+    // Keys typed in the terminal panel belong to the terminal (its input is a hidden text box).
     if (t.closest?.(".terminal-panel")) {
       if (e.ctrlKey && e.key === "`") { e.preventDefault(); setSettings({ terminal: false }); }
       return;
     }
+    if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable || renaming || ctx || props || error || chooseFor
+      || optionsOpen || conflictAsk || promptAsk || confirmAsk || renameItems || scan || uninstallApp
+      || paletteOpen || connectOpen || orphansOpen || organiseOpen || comparePair) return;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
     // Items per row (icon views) and per column (List), measured from the layout on screen.
@@ -1212,7 +1219,7 @@ export default function App() {
     if (mod && e.shiftKey && k === "k") setConnectOpen(true);
     else if (mod && k === "k") setPaletteOpen(true);
     else if (e.ctrlKey && e.key === "`") setSettings({ terminal: !settings.terminal });
-    else if (e.key === " " && !mod && !e.altKey) api.quickLook(selectedPaths).catch(() => {});
+    else if (e.key === " " && !mod && !e.altKey) { e.preventDefault(); if (selectedPaths.length) api.quickLook(selectedPaths).catch(() => {}); }
     else if (mod && e.shiftKey && k === "n") newFolder();
     else if (mod && e.shiftKey && k === "c") copyPath();
     else if (mod && k === "a") selectAll();

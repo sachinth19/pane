@@ -1,5 +1,5 @@
 import { Add20Regular, Dismiss16Regular, Subtract16Regular, Maximize16Regular, SquareMultiple16Regular } from "@fluentui/react-icons";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { inTauri } from "../api";
 import { FileIcon, ThisPCIcon } from "../fileIcons";
@@ -17,6 +17,23 @@ interface Props {
 /** Windows 11 style title bar: tabs on the left, min / max / close on the right. */
 export function TitleBar({ tabs, active, onSelect, onClose, onNew }: Props) {
   const [maximized, setMaximized] = useState(false);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  // With more tabs than fit, keep the one you're on in view.
+  useEffect(() => {
+    tabsRef.current?.querySelector<HTMLElement>(`[data-tab="${active}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active, tabs.length]);
+  // The mouse wheel scrolls a tab strip that's too full to show every tab.
+  useEffect(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
   const win = inTauri ? getCurrentWindow() : null;
 
   useEffect(() => {
@@ -29,11 +46,12 @@ export function TitleBar({ tabs, active, onSelect, onClose, onNew }: Props) {
 
   return (
     <div className="titlebar" data-tauri-drag-region>
-      <div className="tabs" data-tauri-drag-region>
+      <div className="tabs" data-tauri-drag-region ref={tabsRef}>
         {tabs.map((t) => (
           <div
             key={t.id}
             className={"tab" + (t.id === active ? " active" : "")}
+            data-tab={t.id}
             onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); onClose(t.id); } }}
             onClick={() => onSelect(t.id)}
             title={t.title}

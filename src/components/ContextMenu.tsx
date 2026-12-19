@@ -1,3 +1,4 @@
+import { pointMenu, SUB_MENU } from "../menuPos";
 import { Menu, MenuTrigger, MenuPopover, MenuList, MenuItem, MenuDivider, Spinner } from "@fluentui/react-components";
 import type { PositioningVirtualElement } from "@fluentui/react-components";
 import {
@@ -104,7 +105,7 @@ export const tagHex = (color: number) => TAG_COLORS.find((t) => t.color === colo
 
 function Sub({ icon, label, children }: { icon: React.ReactElement; label: string; children: React.ReactNode }) {
   return (
-    <Menu positioning={{ position: "after", align: "top" }}>
+    <Menu positioning={SUB_MENU}>
       <MenuTrigger disableButtonEnhancement><MenuItem icon={icon}>{label}</MenuItem></MenuTrigger>
       <MenuPopover><MenuList>{children}</MenuList></MenuPopover>
     </Menu>
@@ -114,7 +115,7 @@ function Sub({ icon, label, children }: { icon: React.ReactElement; label: strin
 /** New ▸ submenu, like Windows: folder plus common document types. */
 export function NewMenu({ onNewFolder, onNewKind, label = "New" }: { onNewFolder: () => void; onNewKind: (k: NewFileKind) => void; label?: string }) {
   return (
-    <Menu positioning={{ position: "after", align: "top" }}>
+    <Menu positioning={SUB_MENU}>
       <MenuTrigger disableButtonEnhancement>
         <MenuItem icon={<AddCircle20Regular />}>{label}</MenuItem>
       </MenuTrigger>
@@ -163,7 +164,7 @@ export function ContextMenu(p: Props) {
   };
 
   const openWith = p.filesOnly && (
-    <Menu positioning={{ position: "after", align: "top" }}>
+    <Menu positioning={SUB_MENU}>
       <MenuTrigger disableButtonEnhancement>
         <MenuItem icon={<AppsList20Regular />}>Open with</MenuItem>
       </MenuTrigger>
@@ -191,7 +192,7 @@ export function ContextMenu(p: Props) {
   );
 
   return (
-    <Menu open positioning={{ target, position: "below", align: "start" }} onOpenChange={(_, d) => { if (!d.open) p.onClose(); }}>
+    <Menu open positioning={pointMenu(target)} onOpenChange={(_, d) => { if (!d.open) p.onClose(); }}>
       <MenuPopover>
         {p.state.onItem ? (
           <MenuList>

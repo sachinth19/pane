@@ -30,6 +30,17 @@ export const AddressRow = forwardRef<AddressRowHandle, Props>(function AddressRo
   const [bad, setBad] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const crumbsRef = useRef<HTMLDivElement>(null);
+  // A long path keeps its end (the folder you're in) in view; the start is what gets hidden.
+  useEffect(() => {
+    const el = crumbsRef.current;
+    if (!el) return;
+    const toEnd = () => { el.scrollLeft = el.scrollWidth; };
+    toEnd();
+    const ro = new ResizeObserver(toEnd);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [p.path, editing]);
 
   useImperativeHandle(ref, () => ({
     editAddress: () => setEditing(true),
@@ -76,6 +87,7 @@ export const AddressRow = forwardRef<AddressRowHandle, Props>(function AddressRo
         ) : (
           <>
             <span className="address-icon">{p.path === THIS_PC ? <ThisPCIcon size={16} /> : <FileIcon isDir ext="" size={16} />}</span>
+            <div className="crumbs-scroll" ref={crumbsRef}>
             {list.map((c, i) => (
               <span key={c.path} className="crumb-wrap">
                 <ChevronRight16Regular className="crumb-sep" />
@@ -85,6 +97,7 @@ export const AddressRow = forwardRef<AddressRowHandle, Props>(function AddressRo
                 </button>
               </span>
             ))}
+            </div>
             <span className="address-fill" onClick={() => setEditing(true)} />
           </>
         )}

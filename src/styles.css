@@ -617,3 +617,29 @@ input { font: inherit; color: inherit; }
 .tags-cell { display: flex; align-items: center; gap: 6px; }
 .tags-cell .tag-dots { margin-left: 0; }
 .fui-DialogActions .fui-Button { white-space: nowrap; }
+
+/* ---------- v0.7.4: things that must never be cut off ---------- */
+/* Tabs: shrink to a readable minimum, then scroll; the + button and window buttons stay put. */
+.tabs { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { min-width: 96px; flex-shrink: 1; }
+.tab-new { position: sticky; right: 0; flex-shrink: 0; background: var(--frame); }
+.window-controls { flex-shrink: 0; }
+/* Toolbar: icons never squash; in a narrow window the labels go away instead. */
+.commandbar { overflow: hidden; min-width: 0; }
+.commandbar .cmd, .commandbar .cmd-divider { flex-shrink: 0; }
+.cmd svg { flex-shrink: 0; }
+@media (max-width: 980px) { .commandbar .cmd-spacer ~ .cmd > span { display: none; } .commandbar .cmd-spacer ~ .cmd { padding: 0; width: 40px; justify-content: center; } }
+@media (max-width: 760px) { .commandbar .cmd:not(.icon) > span { display: none; } }
+/* Search box gives way in a narrow window. */
+@media (max-width: 900px) { .search { width: 180px; } }
+/* Address bar: the folder you're in stays visible; the start of the path is what gets cut. */
+.address .crumbs-scroll { display: flex; align-items: center; overflow: hidden; min-width: 0; flex: 0 1 auto; }
+/* Pickers and lists inside dialogs fit short windows. */
+.palette-list { max-height: min(420px, calc(100vh - 160px)); }
+.fui-DialogSurface { max-height: calc(100vh - 16px); }
+.crash { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; background: var(--content); color: var(--text); }
+.crash h2 { margin: 0; font-size: 20px; font-weight: 600; }
+.crash p { margin: 0; color: var(--muted); }
+.crash-buttons { display: flex; gap: 8px; margin-top: 6px; }
+.crash-details { max-width: 560px; max-height: 120px; overflow: auto; font-size: 12px; color: var(--muted); white-space: pre-wrap; }

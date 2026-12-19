@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { FluentProvider, webLightTheme, webDarkTheme } from "@fluentui/react-components";
 import { getCurrentWindow, Effect, EffectState } from "@tauri-apps/api/window";
 import App from "./App";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { inTauri } from "./api";
 import { loadSettings, SETTINGS_EVENT } from "./settings";
 import type { Settings } from "./settings";
@@ -49,7 +50,7 @@ function Root() {
   useEffect(() => { applyWindowLook(s.theme, s.glass, s.glassBlur ?? "frosted"); }, [s.theme, s.glass, s.glassBlur]);
   return (
     <FluentProvider theme={dark ? webDarkTheme : webLightTheme} className="provider">
-      <App />
+      <ErrorBoundary><App /></ErrorBoundary>
     </FluentProvider>
   );
 }

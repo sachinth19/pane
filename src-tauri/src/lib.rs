@@ -787,7 +787,7 @@ fn is_internal(path: &Path) -> bool {
     static CACHE: OnceLock<Mutex<std::collections::HashMap<String, bool>>> = OnceLock::new();
     let key = path.to_string_lossy().to_string();
     let cache = CACHE.get_or_init(Default::default);
-    if let Some(v) = cache.lock().unwrap().get(&key) {
+    if let Some(v) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return *v;
     }
     let internal = std::process::Command::new("/usr/sbin/diskutil")
@@ -802,7 +802,7 @@ fn is_internal(path: &Path) -> bool {
                 .unwrap_or(false)
         })
         .unwrap_or(false);
-    cache.lock().unwrap().insert(key, internal);
+    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(key, internal);
     internal
 }
 
