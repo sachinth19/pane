@@ -254,6 +254,12 @@ export default function App() {
       if (seq !== loadSeq.current) return;
       setEntries(list);
       setLoadError(null);
+      if (restoreSel.current && !selectPath) {
+        const have = new Set(list.map((e) => e.path));
+        const keep = restoreSel.current.filter((p) => have.has(p));
+        if (keep.length) setSelected(new Set(keep));
+        if (!restoreForSearch.current) restoreSel.current = null;
+      }
       if (selectPath) {
         setSelected(new Set([selectPath]));
         setRenaming(rename ? selectPath : null);
@@ -265,8 +271,29 @@ export default function App() {
     }
   }, []);
 
+  // Each tab remembers its search, filters and selection for the folders it has shown, so switching
+  // tabs or going Back returns to the same view (like Windows Explorer).
+  const viewLive = useRef({ search, filters, filtersOpen, selected });
+  viewLive.current = { search, filters, filtersOpen, selected };
+  const viewMemo = useRef(new Map<string, { search: string; filters: SearchFilters; filtersOpen: boolean; selected: string[] }>());
+  const shown = useRef<{ tab: number; path: string } | null>(null);
+  const historyNav = useRef(false);
+  const restoreSel = useRef<string[] | null>(null);
+  /** The selection being restored belongs to search results, so it waits for them. */
+  const restoreForSearch = useRef(false);
+
   useEffect(() => {
     if (!path) return;
+    // Remember the view we are leaving.
+    const prev = shown.current;
+    if (prev && (prev.tab !== activeId || prev.path !== path)) {
+      const l = viewLive.current;
+      viewMemo.current.set(`${prev.tab}|${prev.path}`, { search: l.search, filters: l.filters, filtersOpen: l.filtersOpen, selected: [...l.selected] });
+    }
+    const switchedTab = !!prev && prev.tab !== activeId;
+    const memo = (switchedTab || historyNav.current) ? viewMemo.current.get(`${activeId}|${path}`) : undefined;
+    historyNav.current = false;
+    shown.current = { tab: activeId, path };
     setSelected(new Set());
     setAnchor(null);
     setFocusIdx(null);
@@ -274,7 +301,13 @@ export default function App() {
     // Opening a saved search: its words and filters come along; otherwise start clean.
     const ps = pendingSearch.current;
     pendingSearch.current = null;
+    restoreSel.current = null;
     if (ps && ps.root === path) { setSearch(ps.query); setFilters(ps.filters); setFiltersOpen(true); }
+    else if (memo) {
+      setSearch(memo.search); setFilters(memo.filters); setFiltersOpen(memo.filtersOpen);
+      restoreSel.current = memo.selected.length ? memo.selected : null;
+      restoreForSearch.current = !!memo.search.trim();
+    }
     else { setSearch(""); if (!filtersOpen) setFilters(NO_FILTERS); }
     addRecent(path);
     if (path === THIS_PC) { setEntries([]); setLoadError(null); pendingSelect.current = null; return; }
@@ -303,7 +336,12 @@ export default function App() {
       }
       cancel = startSearch(path, q, showHidden, (items, done, truncated) => {
         if (items.length) setSearchResults((r) => [...(r ?? []), ...items]);
-        if (done) { setSearchBusy(false); setSearchTruncated(truncated); }
+        if (done) {
+          setSearchBusy(false); setSearchTruncated(truncated);
+          const want = restoreSel.current;
+          restoreSel.current = null;
+          if (want) setSelected(new Set(want));
+        }
       });
     }, 250);
     return () => { alive = false; window.clearTimeout(t); cancel?.(); };
@@ -389,10 +427,10 @@ export default function App() {
     return true;
   }, [tab, activeId, load]);
 
-  const goBack = () => tab?.back.length && updateTab((t) => ({
+  const goBack = () => tab?.back.length && (historyNav.current = true) && updateTab((t) => ({
     ...t, path: t.back[t.back.length - 1], back: t.back.slice(0, -1), forward: [t.path, ...t.forward],
   }));
-  const goForward = () => tab?.forward.length && updateTab((t) => ({
+  const goForward = () => tab?.forward.length && (historyNav.current = true) && updateTab((t) => ({
     ...t, path: t.forward[0], forward: t.forward.slice(1), back: [...t.back, t.path],
   }));
   const goUp = () => { const p = parentOf(path); if (p) navigate(p, false); };

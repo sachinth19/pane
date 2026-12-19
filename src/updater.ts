@@ -1,6 +1,6 @@
 // Automatic updates from GitHub Releases (Tauri updater plugin).
 //
-// Pane checks shortly after it opens and then every few hours. With "Update automatically"
+// Pane checks shortly after it opens, then every few hours, and when it's brought back after an hour or more. With "Update automatically"
 // on, a new version downloads and installs in the background and the update window offers to
 // restart. With it off, the update window says a new version is available and what's new.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -14,6 +14,8 @@ const AUTO_KEY = "pane.autoUpdate";
 const SKIP_KEY = "pane.skipVersion";
 const FIRST_CHECK_MS = 5_000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+/** Bringing Pane back (it hides instead of quitting) checks again if the last check is this old. */
+const RECHECK_ON_SHOW_MS = 60 * 60 * 1000;
 
 /** What the update window knows about the new version. */
 export interface UpdateInfo {
@@ -45,6 +47,7 @@ export function useUpdater() {
   const update = useRef<Update | null>(null);
   const info = useRef<UpdateInfo | null>(null);
   const busy = useRef(false);
+  const lastCheck = useRef(0);
   const autoRef = useRef(auto);
   autoRef.current = auto;
 
@@ -79,6 +82,7 @@ export function useUpdater() {
       return;
     }
     if (busy.current) { if (!quiet) setOpen(true); return; }
+    lastCheck.current = Date.now();
     if (!quiet) { setState({ kind: "checking" }); setOpen(true); }
     try {
       const u = await check();
@@ -105,7 +109,17 @@ export function useUpdater() {
     if (!inTauri) return;
     const first = window.setTimeout(() => checkNow(true), FIRST_CHECK_MS);
     const every = window.setInterval(() => checkNow(true), CHECK_EVERY_MS);
-    return () => { window.clearTimeout(first); window.clearInterval(every); };
+    // macOS may pause timers while the window is hidden, so check when Pane is shown again too.
+    const onShow = () => {
+      if (document.visibilityState === "visible" && lastCheck.current && Date.now() - lastCheck.current > RECHECK_ON_SHOW_MS) checkNow(true);
+    };
+    window.addEventListener("focus", onShow);
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      window.clearTimeout(first); window.clearInterval(every);
+      window.removeEventListener("focus", onShow);
+      document.removeEventListener("visibilitychange", onShow);
+    };
   }, [checkNow]);
 
   const setAuto = (v: boolean) => {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.2
+
+- **Tabs keep their search**: switch to another tab and back, and your search, filters and selection are still there. Back and Forward bring them back too, like Windows Explorer
+- Pane also checks for updates when you bring it back after an hour or more, since it now keeps running in the background
+
 ## 0.7.1
 
 - Dragging files no longer outlines the whole folder they're already in. Only places you can actually drop on light up
