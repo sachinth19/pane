@@ -41,7 +41,7 @@ export interface Settings {
 export type ExtraColumn = "created" | "tags" | "dimensions" | "duration";
 
 const KEY = "pane.settings";
-const DEFAULTS: Settings = { reopenTabs: true, uninstallOnDelete: true, folderSizes: true, viewPerFolder: false, defaultView: "large", split: false, theme: "black", glass: true, glassAlpha: 0.6, glassBlur: "frosted",
+const DEFAULTS: Settings = { reopenTabs: true, uninstallOnDelete: true, folderSizes: true, viewPerFolder: false, defaultView: "large", split: false, theme: "black", glass: false, glassAlpha: 0.6, glassBlur: "frosted",
   globalShortcut: "Alt+E", shortcuts: {}, commanderKeys: false, keepRunning: true, columns: ["tags"], terminal: false, terminalHeight: 240, terminalFollow: true };
 
 /** Settings as saved; also used by the window frame for the theme before the app starts. */

@@ -159,7 +159,7 @@ pub async fn archive_extract(archive: String, raws: Vec<String>) -> Result<Vec<S
         tidy(&base);
         let dest = base.join(format!("{}-{}", std::process::id(), now_ms()));
         fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
-        let out = Command::new(bsdtar()).arg("-xf").arg(&archive).arg("-C").arg(&dest).args(&raws).output().map_err(|e| e.to_string())?;
+        let out = Command::new(bsdtar()).arg("-xf").arg(&archive).arg("-C").arg(&dest).arg("--").args(&raws).output().map_err(|e| e.to_string())?;
         if !out.status.success() {
             let _ = fs::remove_dir_all(&dest);
             return Err(explain(&String::from_utf8_lossy(&out.stderr)));
@@ -191,7 +191,7 @@ pub async fn archive_open(archive: String, raw: String) -> Result<String, String
             return Ok(target.to_string_lossy().to_string());
         }
         fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
-        let out = Command::new(bsdtar()).arg("-xf").arg(&archive).arg("-C").arg(&dest).arg(&raw).output().map_err(|e| e.to_string())?;
+        let out = Command::new(bsdtar()).arg("-xf").arg(&archive).arg("-C").arg(&dest).arg("--").arg(&raw).output().map_err(|e| e.to_string())?;
         if !out.status.success() || !target.exists() {
             return Err(explain(&String::from_utf8_lossy(&out.stderr)));
         }

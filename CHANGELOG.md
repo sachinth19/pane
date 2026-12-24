@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New default look: the Black theme, without glass
+
 ## 1.0.0
 
 The first release of Pane for Mac: a file manager that looks and works like Windows 11 File Explorer.

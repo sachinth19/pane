@@ -245,7 +245,8 @@ pub async fn compress_zip(paths: Vec<String>, password: Option<String>) -> Resul
     }
     cmd.arg(&out_path);
     for p in &paths {
-        cmd.arg(Path::new(p).file_name().unwrap_or_default());
+        // "./name" so a file whose name starts with "-" is never taken as a zip option
+        cmd.arg(Path::new(".").join(Path::new(p).file_name().unwrap_or_default()));
     }
     cmd.args(["-x", "*.DS_Store", "__MACOSX/*"]);
     let out = cmd.stdin(Stdio::null()).output().map_err(err)?;
