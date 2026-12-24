@@ -1,0 +1,52 @@
+name: Bug report
+description: Something in Pane doesn't work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for taking the time to report this! Please search existing issues first, in case it's already known.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Describe the problem, and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a folder on an external drive
+        2. Select a file and press F2
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: pane
+    attributes:
+      label: Pane version
+      description: Shown under ⋯ → Options.
+      placeholder: "0.10.0"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: "macOS 15.2"
+    validations:
+      required: true
+  - type: dropdown
+    id: chip
+    attributes:
+      label: Mac type
+      options:
+        - Apple Silicon (M1, M2, M3, M4…)
+        - Intel
+        - Not sure
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or anything else
+      description: A screenshot or screen recording helps a lot. You can drag files into this box.

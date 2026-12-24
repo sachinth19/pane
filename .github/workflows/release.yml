@@ -1,0 +1,102 @@
+# Publishes a new release of Pane when changes are merged (pushed) into main.
+#
+# It only releases when the version in src-tauri/tauri.conf.json has no release yet,
+# so ordinary merges don't create releases. To ship a new version:
+#   bump the version (package.json, src-tauri/tauri.conf.json, src-tauri/Cargo.toml) -> merge into main.
+#
+# You can also start it by hand: Actions -> Release -> Run workflow.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      should_release: ${{ steps.v.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(jq -r .version src-tauri/tauri.conf.json)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release v$VERSION already exists. Bump the version to publish a new one."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Will release v$VERSION."
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-macos:
+    needs: check-version
+    if: needs.check-version.outputs.should_release == 'true'
+    runs-on: macos-latest
+    env:
+      # GitHub's Mac runners have a desktop session, so let Tauri lay out the installer window
+      # (background, icon positions). Without this it skips that step whenever CI is set.
+      TAURI_BUNDLER_DMG_IGNORE_CI: "true"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - run: npm ci
+
+      # This version's section of CHANGELOG.md becomes the release notes, which Pane's
+      # update window shows under "What's new".
+      - id: notes
+        run: |
+          V="${{ needs.check-version.outputs.version }}"
+          awk -v v="## $V" '$0==v {on=1; next} on && /^## / {exit} on {print}' CHANGELOG.md > notes.md
+          {
+            echo "body<<PANE_NOTES_EOF"
+            cat notes.md
+            echo "PANE_NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs the update so installed copies of Pane accept it (see `npm run setup-updater`).
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        with:
+          tagName: v__VERSION__
+          releaseName: "Pane v__VERSION__"
+          releaseBody: |
+            ${{ steps.notes.outputs.body }}
+
+            ---
+            Download the **.dmg** file below (one app for both Apple Silicon and Intel Macs).
+
+            Pane isn't signed with an Apple Developer ID yet, so macOS will warn you the first time.
+            See [Opening Pane for the first time](https://github.com/${{ github.repository }}#opening-pane-for-the-first-time).
+
+          releaseDraft: false
+          prerelease: false
+          args: --target universal-apple-darwin

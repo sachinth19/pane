@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pane</title>
+<link rel="icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#07080b;--panel:#0f1116;--card:#12151c;--line:rgba(255,255,255,.08);--ink:#f4f5f7;--dim:#8b90a0;--blue:#3d8bff;--gold:#ffc23d;--mica:#1b1e26}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:80px;scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,-apple-system,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+h1,h2,h3{margin:0;font-weight:600;letter-spacing:-.035em;line-height:1.05}
+.wrap{max-width:1200px;margin:0 auto;padding:0 clamp(16px,4vw,32px)}
+.btn{display:inline-flex;align-items:center;gap:10px;min-height:46px;padding:0 22px;border-radius:12px;background:var(--ink);color:#000;font-weight:600;text-decoration:none;font-size:15px;transition:transform .2s,box-shadow .2s}
+.btn:hover{transform:translateY(-1px);box-shadow:0 8px 30px rgba(255,255,255,.18)}
+.btn.sec{background:rgba(255,255,255,.06);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+.btn svg{width:18px;height:18px}
+a:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;padding:6px 12px 6px 6px;border-radius:999px;background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 1px var(--line);font-size:13.5px;color:var(--dim);text-decoration:none}
+.eyebrow b{background:var(--blue);color:#fff;border-radius:999px;padding:2px 9px;font-weight:600;font-size:12px}
+.rv{opacity:0;transform:translateY(24px);transition:opacity .9s cubic-bezier(.2,.7,.2,1),transform .9s cubic-bezier(.2,.7,.2,1)}
+.rv.in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.rv{opacity:1;transform:none}}
+</style>
+</head>
+<body>
+
+<style>
+header{position:sticky;top:0;z-index:30;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);background:rgba(7,8,11,.7);border-bottom:1px solid transparent;transition:border-color .3s}
+header.s{border-color:var(--line)}
+header .wrap{display:flex;align-items:center;height:64px;gap:28px}
+.logo{display:flex;align-items:center;gap:9px;font-weight:700;font-size:17px;text-decoration:none}
+.logo img{width:28px;height:28px}
+nav{display:flex;gap:26px;font-size:14.5px;color:var(--dim)}
+nav a{text-decoration:none}nav a:hover{color:var(--ink)}
+header .btn{margin-left:auto;min-height:36px;padding:0 14px;font-size:14px;border-radius:10px}
+@media(max-width:700px){nav{display:none}}
+</style>
+<header id="hdr"><div class="wrap">
+  <a class="logo" href="#top"><img src="icon.png" alt="">Pane</a>
+  <nav><a href="#features">Features</a><a href="#themes">Themes</a><a href="#compare">Pane vs Finder</a><a href="https://github.com/sachinth19/pane">GitHub</a></nav>
+  <a class="btn" href="https://github.com/sachinth19/pane/releases/latest">Download</a>
+</div></header>
+
+<main id="top">
+<style>
+.hero{position:relative;padding:clamp(56px,9vh,96px) 0 0;text-align:center;overflow:hidden}
+#gl{position:absolute;inset:0;width:100%;height:100%;z-index:0;opacity:.95}
+.hero>.wrap{position:relative;z-index:1}
+.hero h1{font-size:clamp(44px,7.4vw,88px);margin:22px auto 0;max-width:13ch}
+.hero h1 em{font-style:normal;background:linear-gradient(90deg,#8fc0ff,var(--blue) 40%,var(--gold));-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p{font-size:clamp(17px,1.6vw,20px);color:var(--dim);max-width:52ch;margin:22px auto 32px}
+.hero .cta{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
+.hero small{display:block;color:var(--dim);font-size:13px;margin-top:16px}
+.stage{margin-top:clamp(48px,7vh,80px);perspective:1800px}
+.stage .glow{position:absolute;left:50%;top:44%;width:80%;height:60%;transform:translate(-50%,-50%);background:radial-gradient(closest-side,rgba(61,139,255,.35),transparent);filter:blur(40px);z-index:-1}
+</style>
+<section class="hero">
+  <canvas id="gl" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <a class="eyebrow rv" href="https://github.com/sachinth19/pane/blob/main/CHANGELOG.md"><b>New</b> Pane 1.0 for Mac is here →</a>
+    <h1 class="rv">The file manager your <em>fingers already know.</em></h1>
+    <p class="rv">Pane brings Windows 11 File Explorer to your Mac. Enter opens, F2 renames, Ctrl+X and Ctrl+V move files. Plus split view, tabs and tools Finder never had.</p>
+    <div class="cta rv">
+      <a class="btn" href="https://github.com/sachinth19/pane/releases/latest"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4.1zM13.9 5c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.5-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.4z"/></svg>Download for Mac</a>
+      <a class="btn sec" href="https://github.com/sachinth19/pane"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/></svg>Star on GitHub</a>
+    </div>
+    <small class="rv">Free and open source · Apple Silicon and Intel · macOS 11+</small>
+
+    <style>
+    .win{position:relative;max-width:1080px;margin:0 auto;border-radius:12px;background:rgba(27,30,38,.92);box-shadow:0 0 0 1px rgba(255,255,255,.1),0 50px 120px -20px rgba(0,0,0,.8);text-align:left;font-size:13px;overflow:hidden;transform:rotateX(14deg) scale(.94);transform-origin:50% 0;transition:transform 1.4s cubic-bezier(.2,.8,.2,1);user-select:none}
+    .win.up{transform:none}
+    .tb{display:flex;align-items:end;height:42px;padding:0 0 0 10px;background:#15171d}
+    .tab{display:flex;align-items:center;gap:8px;height:34px;padding:0 14px;border-radius:8px 8px 0 0;color:var(--dim);width:190px}
+    .tab.on{background:#22262f;color:var(--ink)}
+    .tab i{margin-left:auto;font-style:normal;opacity:.5}
+    .tb .plus{padding:0 12px 9px;color:var(--dim)}
+    .ctl{margin-left:auto;display:flex;align-self:stretch}
+    .ctl span{width:46px;display:grid;place-items:center;color:var(--dim);font-size:12px}
+    .cmd{display:flex;gap:4px;padding:8px 12px;background:#22262f;border-bottom:1px solid var(--line);color:#c9ccd6}
+    .cmd span{padding:5px 10px;border-radius:6px;display:flex;gap:6px;align-items:center}
+    .cmd span.f{background:rgba(255,255,255,.1)}
+    .cmd .sep{width:1px;background:var(--line);padding:0;margin:4px 6px}
+    .addr{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#22262f}
+    .addr .nb{display:flex;gap:12px;color:var(--dim);padding:0 6px}
+    .addr .bar{flex:1;height:30px;border-radius:6px;background:#2b2f39;display:flex;align-items:center;padding:0 10px;gap:6px;color:#c9ccd6;white-space:nowrap;overflow:hidden}
+    .addr .srch{width:200px;height:30px;border-radius:6px;background:#2b2f39;display:flex;align-items:center;padding:0 10px;color:var(--dim)}
+    .body{display:grid;grid-template-columns:170px minmax(0,1fr) minmax(0,1fr);height:360px}
+    .side{background:#1b1e26;padding:10px 8px;color:#c9ccd6;border-right:1px solid var(--line)}
+    .side div{display:flex;gap:8px;align-items:center;padding:5px 8px;border-radius:6px;white-space:nowrap}
+    .side .h{color:var(--dim);font-size:11.5px;padding-top:12px}
+    .pane{background:#191c23;padding:6px 8px;position:relative;border-right:1px solid var(--line)}
+    .pane:last-child{border-right:0}
+    .pane.act{box-shadow:inset 0 2px 0 var(--blue)}
+    .ph{display:grid;grid-template-columns:minmax(0,1fr) 80px 70px;color:var(--dim);font-size:11.5px;padding:4px 8px 6px;border-bottom:1px solid var(--line);margin-bottom:4px}
+    .row{display:grid;grid-template-columns:minmax(0,1fr) 80px 70px;align-items:center;padding:4px 8px;border-radius:5px;color:#dfe2ea;transition:background .25s,opacity .35s,transform .35s;white-space:nowrap}
+    .row .n{display:flex;align-items:center;gap:8px;overflow:hidden;text-overflow:ellipsis}
+    .row span:not(.n){color:var(--dim);font-size:12px}
+    .row.sel{background:rgba(61,139,255,.28);box-shadow:inset 0 0 0 1px rgba(61,139,255,.6)}
+    .row.cut{opacity:.4}
+    .row.gone{opacity:0;transform:translateX(20px)}
+    .row.new{animation:pop .5s cubic-bezier(.2,.9,.3,1.3)}
+    @keyframes pop{from{opacity:0;transform:translateX(-24px)}}
+    .st{display:flex;justify-content:space-between;padding:6px 14px;background:#15171d;color:var(--dim);font-size:12px;border-top:1px solid var(--line)}
+    .ico{width:18px;height:18px;flex:none}
+    .key{position:absolute;left:50%;bottom:58px;transform:translate(-50%,20px);opacity:0;display:flex;gap:6px;align-items:center;padding:8px 10px;border-radius:12px;background:rgba(10,11,15,.85);backdrop-filter:blur(10px);box-shadow:0 0 0 1px var(--line),0 20px 40px rgba(0,0,0,.5);transition:opacity .25s,transform .25s;font-size:14px;color:var(--dim);z-index:5}
+    .key.on{opacity:1;transform:translate(-50%,0)}
+    .key kbd{font:500 14px "Geist Mono",monospace;color:var(--ink);min-width:34px;height:34px;display:grid;place-items:center;padding:0 10px;border-radius:8px;background:#20232c;border:1px solid #33384a;border-bottom-width:3px}
+    .pal{position:absolute;left:50%;top:70px;width:min(460px,80%);transform:translate(-50%,-10px) scale(.98);opacity:0;background:rgba(30,33,42,.96);border-radius:12px;box-shadow:0 0 0 1px rgba(255,255,255,.12),0 30px 80px rgba(0,0,0,.6);transition:opacity .25s,transform .25s;z-index:6;overflow:hidden}
+    .pal.on{opacity:1;transform:translate(-50%,0)}
+    .pal .q{padding:14px 16px;border-bottom:1px solid var(--line);font-size:15px;color:var(--ink)}
+    .pal .q::after{content:"";display:inline-block;width:1px;height:17px;background:var(--blue);vertical-align:-3px;margin-left:1px;animation:bl 1s steps(1) infinite}
+    @keyframes bl{50%{opacity:0}}
+    .pal .r{display:flex;gap:10px;align-items:center;padding:9px 16px;color:#c9ccd6}
+    .pal .r.sel{background:rgba(61,139,255,.22)}
+    .pal .r small{margin-left:auto;color:var(--dim)}
+    #cursor{position:absolute;left:0;top:0;width:22px;height:22px;z-index:8;transition:transform .9s cubic-bezier(.45,0,.2,1);pointer-events:none;filter:drop-shadow(0 2px 3px rgba(0,0,0,.5))}
+    #cursor.click{animation:ck .25s}
+    @keyframes ck{50%{scale:.85}}
+    @media(max-width:860px){.body{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.side{display:none}.addr .srch{display:none}.ph,.row{grid-template-columns:minmax(0,1fr) 60px}.ph span:last-child,.row span:last-child{display:none}.tab{width:auto}.cmd span:nth-child(n+6){display:none}}
+    @media(max-width:560px){.win{font-size:11.5px}.body{height:300px}.ph,.row{grid-template-columns:minmax(0,1fr)}.ph span:not(:first-child),.row span:not(.n){display:none}.ctl span{width:30px}.tab:nth-child(2){display:none}}
+    </style>
+    <div class="stage">
+      <div class="glow"></div>
+      <div class="win" id="win" role="img" aria-label="Animated Pane window: a file is cut with Ctrl+X in one pane and pasted with Ctrl+V into the other, then Go to anything opens with Ctrl+K">
+        <div class="tb"><div class="tab on"><svg class="ico" viewBox="0 0 24 24"><use href="#fd"/></svg>Documents<i>✕</i></div><div class="tab"><svg class="ico" viewBox="0 0 24 24"><use href="#fd"/></svg>Downloads<i>✕</i></div><span class="plus">+</span><div class="ctl"><span>—</span><span>▢</span><span>✕</span></div></div>
+        <div class="cmd"><span>⊕ New</span><span class="sep"></span><span id="bcut">✂ Cut</span><span>⧉ Copy</span><span id="bpaste">📋︎ Paste</span><span>✎ Rename</span><span>🗑︎ Delete</span><span class="sep"></span><span>⇅ Sort</span><span>▦ View</span></div>
+        <div class="addr"><div class="nb"><span>←</span><span>→</span><span>↑</span><span>⟳</span></div><div class="bar" id="bar">🖥︎ This PC › Macintosh HD › Users › sachu › Documents</div><div class="srch">⌕ Search Documents</div></div>
+        <div class="body">
+          <div class="side"><div class="h">Quick access</div><div>🖥︎ Desktop</div><div><svg class="ico" viewBox="0 0 24 24"><use href="#fd"/></svg>Documents</div><div>⬇︎ Downloads</div><div>🖼︎ Pictures</div><div class="h">This PC</div><div>💽︎ Macintosh HD</div><div>⏏︎ Samsung T7</div><div>☁︎ iCloud Drive</div><div>🅰︎ Applications</div></div>
+          <div class="pane act" id="pl"><div class="ph"><span>Name</span><span>Modified</span><span>Size</span></div><div id="L"></div></div>
+          <div class="pane" id="pr"><div class="ph"><span>Name</span><span>Modified</span><span>Size</span></div><div id="R"></div></div>
+        </div>
+        <div class="st"><span id="stat">9 items</span><span>Split view · Ctrl+\</span></div>
+        <div class="key" id="key"></div>
+        <div class="pal" id="pal"><div class="q" id="q"></div><div id="pr2"></div></div>
+        <svg id="cursor" viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L10 19z" fill="#fff" stroke="#000" stroke-width="1.4" stroke-linejoin="round"/></svg>
+      </div>
+    </div>
+  </div>
+</section>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="fd" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v1H2z" fill="#e0a526"/><path d="M2 9h20v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z" fill="#ffc94d"/></symbol>
+  <symbol id="dc" viewBox="0 0 24 24"><path d="M6 2h8l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="#2b6fd6"/><path d="M14 2v5h5" fill="#8fb8f5"/><path d="M7 12h9M7 15h9M7 18h6" stroke="#fff" stroke-width="1.4"/></symbol>
+  <symbol id="pf" viewBox="0 0 24 24"><path d="M6 2h8l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="#e5484d"/><path d="M14 2v5h5" fill="#f5a3a6"/><text x="12" y="18" font-size="6" font-family="sans-serif" font-weight="700" fill="#fff" text-anchor="middle">PDF</text></symbol>
+  <symbol id="im" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" fill="#2fa36b"/><circle cx="9" cy="9.5" r="2" fill="#d9ffe9"/><path d="M3 18l6-6 4 4 3-3 5 5v1a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" fill="#bff2d6"/></symbol>
+  <symbol id="zp" viewBox="0 0 24 24"><path d="M6 2h8l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="#8a63d2"/><path d="M11 3h2v2h-2zM11 7h2v2h-2zM11 11h2v2h-2z" fill="#fff"/><rect x="10" y="14" width="4" height="4" rx="1" fill="#fff"/></symbol>
+  <symbol id="xl" viewBox="0 0 24 24"><path d="M6 2h8l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="#1f8a4c"/><path d="M8 11l6 7M14 11l-6 7" stroke="#fff" stroke-width="1.8"/></symbol>
+</svg>
+
+<style>
+.logos{padding:clamp(70px,10vh,110px) 0 0;text-align:center;color:var(--dim);font-size:14px}
+.keys{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:20px}
+.keys span{display:inline-flex;align-items:center;gap:10px;padding:8px 14px 8px 8px;border-radius:12px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);color:#c9ccd6;font-size:14px}
+.keys kbd{font:500 13px "Geist Mono",monospace;padding:4px 8px;border-radius:7px;background:#1d2029;border:1px solid #2e3342;border-bottom-width:2px;color:var(--ink)}
+</style>
+<section class="logos wrap">
+  <p class="rv">The Explorer shortcuts you've used for years, working on macOS</p>
+  <div class="keys rv" id="kl"></div>
+</section>
+
+<style>
+.sec-h{text-align:center;max-width:720px;margin:0 auto clamp(40px,6vh,64px)}
+.sec-h h2{font-size:clamp(34px,5vw,56px)}
+.sec-h p{color:var(--dim);font-size:18px;margin:16px auto 0;max-width:52ch}
+.feats{padding:clamp(100px,14vh,160px) 0 0}
+.bento{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:16px}
+.tile{position:relative;background:linear-gradient(180deg,#12151c,#0d0f14);border-radius:20px;box-shadow:inset 0 0 0 1px var(--line);padding:26px;overflow:hidden;display:flex;flex-direction:column;min-height:340px}
+.tile.w3{grid-column:span 3}.tile.w2{grid-column:span 2}.tile.w4{grid-column:span 4}
+.tile h3{font-size:21px;letter-spacing:-.02em}
+.tile p{color:var(--dim);font-size:15px;margin:8px 0 0;max-width:42ch}
+.tile .viz{flex:1;display:grid;place-items:center;margin-top:22px;position:relative}
+.tile::before{content:"";position:absolute;inset:0;background:radial-gradient(400px circle at var(--x,50%) var(--y,0%),rgba(61,139,255,.12),transparent 60%);opacity:0;transition:opacity .3s;pointer-events:none}
+.tile:hover::before{opacity:1}
+@media(max-width:900px){.tile.w2,.tile.w3,.tile.w4{grid-column:span 6}}
+</style>
+<section class="feats wrap" id="features">
+  <div class="sec-h"><h2 class="rv">Everything Finder is missing.</h2><p class="rv">Pane has the Explorer you know, then keeps going. Every one of these is built in and free.</p></div>
+  <div class="bento">
+
+    <style>
+    .peek{display:flex;gap:26px;align-items:end}
+    .fold{position:relative;width:120px;height:96px}
+    .fold .back{position:absolute;inset:0 0 0 0;border-radius:8px;background:#d99a1c}
+    .fold .back::before{content:"";position:absolute;left:0;top:-9px;width:46px;height:14px;border-radius:6px 6px 0 0;background:#d99a1c}
+    .fold .card{position:absolute;width:58px;height:70px;border-radius:5px;left:31px;top:4px;transition:transform .6s cubic-bezier(.2,.9,.3,1.2);box-shadow:0 2px 6px rgba(0,0,0,.3);overflow:hidden}
+    .fold .front{position:absolute;left:0;right:0;bottom:0;height:62%;border-radius:6px 6px 8px 8px;background:linear-gradient(#ffd25e,#f5b934);transform-origin:50% 100%;transition:transform .5s}
+    .tile:hover .fold .c1,.fold.auto .c1{transform:translate(-22px,-16px) rotate(-12deg)}
+    .tile:hover .fold .c2,.fold.auto .c2{transform:translateY(-24px)}
+    .tile:hover .fold .c3,.fold.auto .c3{transform:translate(22px,-16px) rotate(12deg)}
+    .tile:hover .fold .front,.fold.auto .front{transform:perspective(300px) rotateX(-24deg)}
+    .fold small{position:absolute;bottom:-26px;left:0;right:0;text-align:center;color:var(--dim);font-size:12.5px}
+    .ph1{background:linear-gradient(160deg,#ffb38a,#d1477a 60%,#352a6e)}
+    .ph2{background:linear-gradient(170deg,#9fd6ff,#3d8bff 55%,#14305c)}
+    .ph3{background:linear-gradient(170deg,#b8f2c8,#2fa36b 60%,#163d2c)}
+    .docc{background:#f3f4f7;display:grid;place-items:center}
+    .docc svg{width:34px;height:34px}
+    </style>
+    <article class="tile w4 rv">
+      <h3>Folders that show what's inside</h3>
+      <p>Like Windows 11, folder icons preview the photos and documents they hold, so you find things at a glance. Hover to peek.</p>
+      <div class="viz"><div class="peek">
+        <div class="fold"><div class="back"></div><div class="card c1 ph1"></div><div class="card c2 ph2"></div><div class="card c3 ph3"></div><div class="front"></div><small>Holiday photos</small></div>
+        <div class="fold"><div class="back"></div><div class="card c1 docc"><svg><use href="#pf"/></svg></div><div class="card c2 docc"><svg><use href="#dc"/></svg></div><div class="card c3 docc"><svg><use href="#xl"/></svg></div><div class="front"></div><small>Invoices</small></div>
+        <div class="fold"><div class="back"></div><div class="card c1 ph3"></div><div class="card c2 docc"><svg><use href="#dc"/></svg></div><div class="card c3 ph1"></div><div class="front"></div><small>Thesis</small></div>
+      </div></div>
+    </article>
+
+    <style>
+    .q2{width:100%;max-width:300px;display:grid;gap:12px}
+    .job{background:#181b23;border-radius:12px;padding:12px 14px;box-shadow:inset 0 0 0 1px var(--line);font-size:13px}
+    .job div{display:flex;justify-content:space-between;color:#c9ccd6}
+    .job div span{color:var(--dim)}
+    .job .tr{height:6px;border-radius:3px;background:#262a35;margin-top:10px;overflow:hidden}
+    .job .tr i{display:block;height:100%;background:var(--blue);border-radius:3px;width:0;animation:fill 6s linear infinite}
+    .job:nth-child(2) .tr i{background:var(--gold);animation-duration:9s;animation-delay:-3s}
+    .job:nth-child(3) .tr i{animation-play-state:paused;width:38%}
+    @keyframes fill{to{width:100%}}
+    </style>
+    <article class="tile w2 rv">
+      <h3>A copy queue</h3>
+      <p>Pause and resume big copies. One failed file never stops the rest.</p>
+      <div class="viz"><div class="q2">
+        <div class="job"><div>Copying 1,204 photos<span>2 min left</span></div><div class="tr"><i></i></div></div>
+        <div class="job"><div>Moving to Samsung T7<span>Verifying</span></div><div class="tr"><i></i></div></div>
+        <div class="job"><div>Backup.zip<span>❚❚ Paused</span></div><div class="tr"><i></i></div></div>
+      </div></div>
+    </article>
+
+    <style>
+    .arc{display:flex;align-items:center;gap:16px}
+    .arc>svg{width:70px;height:70px;flex:none}
+    .tree{font-size:13px;color:#c9ccd6;display:grid;gap:4px}
+    .tree div{display:flex;gap:7px;align-items:center;opacity:0;transform:translateX(-8px);animation:tr 5s infinite}
+    .tree svg{width:16px;height:16px}
+    .tree div:nth-child(2){animation-delay:.2s;padding-left:18px}.tree div:nth-child(3){animation-delay:.4s;padding-left:18px}.tree div:nth-child(4){animation-delay:.6s;padding-left:36px}.tree div:nth-child(5){animation-delay:.8s;padding-left:36px}
+    @keyframes tr{8%,80%{opacity:1;transform:none}95%,100%{opacity:0}}
+    </style>
+    <article class="tile w2 rv">
+      <h3>Open archives like folders</h3>
+      <p>Browse zip, 7z, RAR, tar and ISO files without extracting them.</p>
+      <div class="viz"><div class="arc"><svg><use href="#zp"/></svg><div class="tree">
+        <div><svg><use href="#fd"/></svg>Project.zip</div><div><svg><use href="#fd"/></svg>src</div><div><svg><use href="#dc"/></svg>README.docx</div><div><svg><use href="#im"/></svg>cover.png</div><div><svg><use href="#pf"/></svg>report.pdf</div>
+      </div></div></div>
+    </article>
+
+    <style>
+    .split{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%;max-width:520px;position:relative}
+    .split .p{background:#181b23;border-radius:10px;padding:10px;box-shadow:inset 0 0 0 1px var(--line);min-height:150px;font-size:12.5px;color:#c9ccd6}
+    .split .p b{display:block;font-weight:500;color:var(--dim);font-size:11.5px;margin-bottom:6px}
+    .split .f{display:flex;gap:7px;align-items:center;padding:4px 6px;border-radius:5px}
+    .split .f svg{width:15px;height:15px}
+    .split .fly{position:absolute;left:12px;top:56px;width:44%;background:rgba(61,139,255,.3);box-shadow:inset 0 0 0 1px var(--blue);animation:fly 4s cubic-bezier(.6,0,.3,1) infinite}
+    @keyframes fly{0%,20%{transform:none;opacity:0}25%{opacity:1}60%,80%{transform:translateX(calc(100% + 34px)) translateY(56px);opacity:1}95%,100%{opacity:0;transform:translateX(calc(100% + 34px)) translateY(56px)}}
+    </style>
+    <article class="tile w2 rv">
+      <h3>Split view</h3>
+      <p>Two folders side by side. Drag between them. Ctrl+\.</p>
+      <div class="viz"><div class="split">
+        <div class="p"><b>Downloads</b><div class="f"><svg><use href="#im"/></svg>IMG_2041.jpg</div><div class="f"><svg><use href="#pf"/></svg>Ticket.pdf</div><div class="f"><svg><use href="#zp"/></svg>Fonts.zip</div></div>
+        <div class="p"><b>Pictures</b><div class="f"><svg><use href="#fd"/></svg>Goa 2026</div><div class="f"><svg><use href="#im"/></svg>IMG_1998.jpg</div></div>
+        <div class="f fly"><svg><use href="#im"/></svg>IMG_2041.jpg</div>
+      </div></div>
+    </article>
+
+    <style>
+    .term{width:100%;max-width:520px;background:#0a0b0e;border-radius:12px;box-shadow:inset 0 0 0 1px var(--line);font:500 13px/1.7 "Geist Mono",monospace;padding:14px 16px;color:#c9ccd6;min-height:150px}
+    .term .p1{color:var(--blue)}.term .ok{color:#3ecf8e}
+    .term .ln{white-space:nowrap;overflow:hidden;width:0;animation:ty 7s steps(40) infinite}
+    .term .ln:nth-child(2){animation-name:ty2}.term .ln:nth-child(3){animation-name:ty3}
+    @keyframes ty{0%{width:0}15%,90%{width:100%}100%{width:100%}}
+    @keyframes ty2{0%,20%{width:0}35%,90%{width:100%}100%{width:100%}}
+    @keyframes ty3{0%,40%{width:0}52%,90%{width:100%}100%{width:100%}}
+    </style>
+    <article class="tile w4 rv">
+      <h3>A terminal that follows you</h3>
+      <p>Press Ctrl+` for a terminal under your files. Change folder in Pane and it follows.</p>
+      <div class="viz"><div class="term">
+        <div class="ln"><span class="p1">~/Documents/Thesis</span> $ sha256sum Draft.docx</div>
+        <div class="ln">9f2c1e…a7d4  Draft.docx</div>
+        <div class="ln"><span class="ok">✓</span> Matches the SHA-256 you pasted</div>
+      </div></div>
+    </article>
+
+    <style>
+    .sync{display:flex;align-items:center;gap:14px;width:100%;max-width:520px}
+    .sync .col{flex:1;display:grid;gap:6px}
+    .sync .col div{height:26px;border-radius:6px;background:#181b23;box-shadow:inset 0 0 0 1px var(--line);display:flex;align-items:center;padding:0 10px;font-size:12px;color:#c9ccd6;gap:6px}
+    .sync .col div.n{box-shadow:inset 0 0 0 1px rgba(61,139,255,.6);animation:glo 3s infinite}
+    .sync .mid{display:grid;gap:6px;color:var(--blue);font-weight:700}
+    .sync .mid span{height:26px;display:grid;place-items:center}
+    @keyframes glo{50%{background:rgba(61,139,255,.2)}}
+    </style>
+    <article class="tile w3 rv">
+      <h3>Sync and compare folders</h3>
+      <p>Compare by date or by actual contents, then copy only what changed, either way.</p>
+      <div class="viz"><div class="sync">
+        <div class="col"><div>Notes.md</div><div class="n">Budget.xlsx</div><div>Logo.png</div><div class="n">Plan.docx</div></div>
+        <div class="mid"><span>=</span><span>→</span><span>=</span><span>→</span></div>
+        <div class="col"><div>Notes.md</div><div>Budget.xlsx</div><div>Logo.png</div><div>—</div></div>
+      </div></div>
+    </article>
+
+    <style>
+    .rm{display:flex;align-items:center;gap:20px}
+    .rm .app{width:72px;height:72px;border-radius:18px;background:linear-gradient(150deg,#ff7a59,#e0336b);display:grid;place-items:center;color:#fff;font-weight:700;font-size:26px;animation:shrink 4.5s infinite;box-shadow:0 10px 30px rgba(224,51,107,.35)}
+    .rm ul{list-style:none;margin:0;padding:0;font-size:12.5px;color:var(--dim);display:grid;gap:5px}
+    .rm li{display:flex;gap:8px;align-items:center;animation:strike 4.5s infinite}
+    .rm li:nth-child(2){animation-delay:.15s}.rm li:nth-child(3){animation-delay:.3s}.rm li:nth-child(4){animation-delay:.45s}
+    .rm li::before{content:"✓";color:#3ecf8e;opacity:0;animation:inherit}
+    @keyframes shrink{0%,40%{transform:none;opacity:1}60%,85%{transform:scale(.3) translateY(40px);opacity:0}100%{opacity:1}}
+    @keyframes strike{0%,45%{opacity:1;text-decoration:none}55%,85%{opacity:.4;text-decoration:line-through}}
+    </style>
+    <article class="tile w3 rv">
+      <h3>Uninstall apps completely</h3>
+      <p>Remove an app and every file it left behind, or reset it to fresh.</p>
+      <div class="viz"><div class="rm"><div class="app">B</div><ul><li>~/Library/Caches/…</li><li>~/Library/Preferences/…plist</li><li>~/Library/Application Support/…</li><li>~/Library/Logs/…</li></ul></div></div>
+    </article>
+  </div>
+
+  <style>
+  .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--line);border-radius:20px;overflow:hidden;margin-top:16px;box-shadow:inset 0 0 0 1px var(--line)}
+  .grid3 div{background:var(--bg);padding:22px 24px}
+  .grid3 b{display:block;font-weight:600;font-size:15px}
+  .grid3 span{color:var(--dim);font-size:14px}
+  @media(max-width:900px){.grid3{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+  @media(max-width:560px){.grid3{grid-template-columns:minmax(0,1fr)}}
+  </style>
+  <div class="grid3 rv" id="g3"></div>
+</section>
+
+<style>
+.themes{padding:clamp(100px,14vh,160px) 0 0}
+.shot{position:relative;border-radius:18px;overflow:hidden;box-shadow:0 0 0 1px var(--line),0 40px 100px rgba(0,0,0,.6)}
+.shot img{display:block;width:100%;height:auto}
+.chips{display:flex;gap:10px;justify-content:center;margin-top:22px;flex-wrap:wrap}
+.chips span{padding:8px 16px;border-radius:999px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);font-size:14px;color:#c9ccd6}
+</style>
+<section class="themes wrap" id="themes">
+  <div class="sec-h"><h2 class="rv">Light, dark or glass.</h2><p class="rv">Pane follows macOS appearance, or goes see-through with your desktop blurred behind it.</p></div>
+  <div class="shot rv"><img src="screenshot.jpg" alt="Pane in light, dark and glass themes, with the Details pane, disk usage map, right-click menu with Send to, and Go to anything" width="2400" height="1500" loading="lazy"></div>
+  <div class="chips rv"><span>Details pane and Finder tags</span><span>Disk usage map</span><span>Right-click → Send to</span><span>Go to anything, Ctrl+K</span></div>
+</section>
+
+<style>
+.cmp{padding:clamp(100px,14vh,160px) 0 0}
+.tbl{max-width:860px;margin:0 auto;border-radius:20px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--line);background:var(--panel)}
+.tr2{display:grid;grid-template-columns:minmax(0,1fr) 110px 110px;align-items:center;padding:14px 24px;border-top:1px solid var(--line);font-size:15px}
+.tr2:first-child{border-top:0;color:var(--dim);font-size:13.5px;background:#0c0e12}
+.tr2 span{text-align:center}
+.tr2 .y{color:var(--blue);font-weight:700}.tr2 .no{color:#4a4f5c}
+.tr2 .pn{display:flex;align-items:center;justify-content:center;gap:6px;color:var(--ink);font-weight:600}
+.tr2 .pn img{width:20px;height:20px}
+@media(max-width:560px){.tr2{grid-template-columns:minmax(0,1fr) 64px 64px;padding:12px 16px;font-size:14px}}
+</style>
+<section class="cmp wrap" id="compare">
+  <div class="sec-h"><h2 class="rv">Pane vs Finder.</h2><p class="rv">Finder is fine for browsing. Pane is for getting work done.</p></div>
+  <div class="tbl rv" id="tbl"></div>
+</section>
+
+<style>
+.dl{padding:clamp(110px,16vh,180px) 0;text-align:center;position:relative}
+.dl .box{position:relative;border-radius:28px;padding:clamp(56px,9vh,96px) 24px;background:radial-gradient(120% 120% at 50% 0%,#17305c 0%,#0c1424 45%,var(--bg) 80%);box-shadow:inset 0 0 0 1px rgba(61,139,255,.25);overflow:hidden}
+.dl img.app{width:120px;height:120px;filter:drop-shadow(0 20px 40px rgba(61,139,255,.45));animation:float 5s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-10px)}}
+.dl h2{font-size:clamp(36px,5.4vw,64px);margin-top:24px}
+.dl p{color:var(--dim);font-size:18px;margin:16px auto 32px;max-width:44ch}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;max-width:900px;margin:40px auto 0;text-align:left}
+.steps div{background:rgba(255,255,255,.04);border-radius:14px;padding:16px 18px;box-shadow:inset 0 0 0 1px var(--line);font-size:14px;color:var(--dim)}
+.steps b{display:block;color:var(--ink);font-weight:600;margin-bottom:4px}
+.steps code{font:500 12.5px "Geist Mono",monospace;color:#c9ccd6;overflow-wrap:anywhere}
+@media(max-width:760px){.steps{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="dl wrap" id="download">
+  <div class="box rv">
+    <img class="app" src="icon.png" alt="Pane app icon">
+    <h2>Make your Mac feel like home.</h2>
+    <p>Pane is free and open source. One download for Apple Silicon and Intel, and it updates itself.</p>
+    <a class="btn" href="https://github.com/sachinth19/pane/releases/latest">Download for Mac</a>
+    <div class="steps">
+      <div><b>Drag to Applications</b>Open the .dmg and drop Pane on the Applications folder.</div>
+      <div><b>Open it once</b>System Settings → Privacy &amp; Security → Open Anyway. Pane isn't Apple-signed yet.</div>
+      <div><b>Says "damaged"?</b>Run <code>xattr -cr /Applications/Pane.app</code> in Terminal.</div>
+    </div>
+  </div>
+</section>
+</main>
+
+<style>
+footer{border-top:1px solid var(--line);padding:32px 0 40px;color:var(--dim);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:16px 28px;align-items:center}
+footer .logo{color:var(--ink);font-size:15px}
+footer .logo img{width:22px;height:22px}
+footer nav{display:flex;margin-left:auto;flex-wrap:wrap}
+@media(max-width:700px){footer nav{display:flex;margin-left:0}}
+</style>
+<footer><div class="wrap">
+  <a class="logo" href="#top"><img src="icon.png" alt="">Pane</a><span>Free and open source file manager for macOS.</span>
+  <nav><a href="https://github.com/sachinth19/pane">GitHub</a><a href="https://github.com/sachinth19/pane/releases">Releases</a><a href="https://github.com/sachinth19/pane/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/sachinth19/pane/issues">Report a problem</a></nav>
+</div></footer>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+// header + reveals
+const hdr=$('#hdr');addEventListener('scroll',()=>hdr.classList.toggle('s',scrollY>10),{passive:true});
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{rootMargin:'0px 0px -8% 0px'});
+
+// shortcut chips
+$('#kl').innerHTML=[['Enter','Open'],['F2','Rename'],['Ctrl X','Cut'],['Ctrl V','Paste'],['⌫','Back'],['Space','Quick Look'],['Ctrl K','Go to anything'],['Ctrl T','New tab'],['Ctrl Z','Undo']].map(([k,a])=>`<span>${k.split(' ').map(x=>`<kbd>${x}</kbd>`).join('')}${a}</span>`).join('');
+
+// small features
+$('#g3').innerHTML=[
+['Tabs, restored at launch','Reopen closed tabs with Ctrl+Shift+T'],['A real address bar','Paste any path, external drives too'],['Folder sizes','Sortable, right in Details view'],
+['Batch rename','Live preview, numbering and patterns'],['Verified moves','Originals go only after the copy checks out'],['Live refresh','Folders update the moment files change'],
+['Viewer, editor and diff','F3 to view, F4 to edit, compare two files'],['Cloud drives','iCloud, Dropbox and Google Drive in the sidebar'],['Image and PDF tools','HEIC to JPG, resize, combine PDFs'],
+['Quick Look','Space to preview anything'],['Custom shortcuts','Or Commander keys, F3 to F8'],['Automatic updates','New versions install themselves']
+].map(([b,s])=>`<div><b>${b}</b><span>${s}</span></div>`).join('');
+
+// comparison
+const rows=[['Ctrl+X and Ctrl+V to move files',1,0],['Split view, two folders side by side',1,0],['Folder sizes in the list',1,0],['Editable address bar',1,0],['Copy queue with pause and resume',1,0],['Browse inside zip, 7z and RAR',1,0],['Sync and compare folders',1,0],['Full app uninstaller',1,0],['Tabs',1,1],['Quick Look',1,1],['Price','Free','Free']];
+$('#tbl').innerHTML=`<div class="tr2"><span style="text-align:left">Feature</span><span class="pn"><img src="icon.png" alt="">Pane</span><span>Finder</span></div>`+rows.map(([f,a,b])=>`<div class="tr2"><span style="text-align:left">${f}</span>${[a,b].map(v=>typeof v==='string'?`<span>${v}</span>`:v?'<span class="y">✓</span>':'<span class="no">—</span>').join('')}</div>`).join('');
+
+document.querySelectorAll('.rv').forEach(el=>io.observe(el));
+
+// tile spotlight
+document.querySelectorAll('.tile').forEach(t=>t.addEventListener('pointermove',e=>{const r=t.getBoundingClientRect();t.style.setProperty('--x',e.clientX-r.left+'px');t.style.setProperty('--y',e.clientY-r.top+'px')}));
+if(matchMedia('(hover:none)').matches)document.querySelectorAll('.fold').forEach(f=>f.classList.add('auto'));
+
+// ---- live hero demo ----
+const win=$('#win');setTimeout(()=>win.classList.add('up'),150);
+const ico=s=>`<svg class="ico" viewBox="0 0 24 24"><use href="#${s}"/></svg>`;
+const L0=[['fd','Assignments','Today','—'],['fd','Research','Mon','—'],['fd','Taxes 2026','12 Dec','—'],['dc','Thesis draft.docx','Today','2.4 MB'],['xl','Budget.xlsx','Yesterday','88 KB'],['pf','Lease agreement.pdf','2 Dec','1.1 MB'],['im','Passport scan.png','28 Nov','3.2 MB'],['zp','Old notes.zip','3 Oct','14 MB'],['dc','Cover letter.docx','1 Oct','64 KB']];
+const R0=[['fd','Backups','Sun','—'],['fd','University','Fri','—'],['pf','Transcript.pdf','9 Dec','420 KB'],['im','Profile photo.jpg','4 Dec','2.1 MB']];
+const rowH=([i,n,d,s])=>`<div class="row" data-n="${n}"><span class="n">${ico(i)}${n}</span><span>${d}</span><span>${s}</span></div>`;
+const L=$('#L'),R=$('#R'),cur=$('#cursor'),key=$('#key'),pal=$('#pal'),q=$('#q'),stat=$('#stat'),pl=$('#pl'),pr=$('#pr'),bar=$('#bar');
+function reset(){L.innerHTML=L0.map(rowH).join('');R.innerHTML=R0.map(rowH).join('');stat.textContent='9 items';pl.classList.add('act');pr.classList.remove('act');bar.textContent='🖥︎ This PC › Macintosh HD › Users › sachu › Documents'}
+function at(el,dx=.35,dy=.5){const w=win.getBoundingClientRect(),r=el.getBoundingClientRect();return[(r.left-w.left)+r.width*dx,(r.top-w.top)+r.height*dy]}
+async function move(el,dx,dy){const[x,y]=at(el,dx,dy);cur.style.transform=`translate(${x}px,${y}px)`;await sleep(950)}
+async function click(){cur.classList.remove('click');void cur.offsetWidth;cur.classList.add('click');await sleep(250)}
+async function keys(ks,label,ms=1100){key.innerHTML=ks.map(k=>`<kbd>${k}</kbd>`).join('')+`<span>${label}</span>`;key.classList.add('on');await sleep(ms);key.classList.remove('on');await sleep(200)}
+async function type(s){q.textContent='';for(const c of s){q.textContent+=c;await sleep(90)}}
+async function run(){
+  reset();const sx=at($('.cmd'),.8,3);cur.style.transition='none';cur.style.transform=`translate(${sx[0]}px,${sx[1]}px)`;void cur.offsetWidth;cur.style.transition='';
+  await sleep(900);
+  while(true){
+    reset();await sleep(700);
+    let f=L.querySelector('[data-n="Thesis draft.docx"]');
+    await move(f);await click();f.classList.add('sel');stat.textContent='1 item selected · 2.4 MB';await sleep(350);
+    keys(['Ctrl','X'],'Cut');$('#bcut').classList.add('f');await sleep(500);f.classList.add('cut');await sleep(700);$('#bcut').classList.remove('f');
+    await move(R.lastElementChild,.5,1.8);await click();pl.classList.remove('act');pr.classList.add('act');await sleep(300);
+    keys(['Ctrl','V'],'Paste');$('#bpaste').classList.add('f');await sleep(450);
+    f.classList.add('gone');await sleep(300);f.remove();
+    R.insertAdjacentHTML('beforeend',rowH(['dc','Thesis draft.docx','Today','2.4 MB']));const nf=R.lastElementChild;nf.classList.add('new','sel');
+    stat.textContent='Moved 1 item to University';$('#bpaste').classList.remove('f');await sleep(1600);
+    keys(['Ctrl','K'],'Go to anything',900);await sleep(300);
+    $('#pr2').innerHTML='';pal.classList.add('on');await type('down');
+    $('#pr2').innerHTML=`<div class="r sel">${ico('fd')}Downloads<small>~/Downloads</small></div><div class="r">⚙︎ Show hidden files<small>Command</small></div><div class="r">${ico('pf')}Download receipt.pdf<small>Documents</small></div>`;
+    await sleep(1100);keys(['Enter'],'Open',700);pal.classList.remove('on');
+    bar.textContent='🖥︎ This PC › Macintosh HD › Users › sachu › Downloads';await sleep(2400);
+  }
+}
+if(reduce){reset();cur.style.display='none'}
+else{const st=new IntersectionObserver(es=>{if(es[0].isIntersecting){st.disconnect();run()}});st.observe(win)}
+
+// ---- shader hero ----
+const cv=$('#gl'),gl=cv.getContext('webgl',{antialias:false,premultipliedAlpha:false});
+if(gl){
+  const fs=`precision mediump float;uniform vec2 r;uniform float t;uniform vec2 m;
+  float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+  float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
+  float fb(vec2 p){float v=0.,a=.5;for(int i=0;i<4;i++){v+=a*n(p);p*=2.;a*=.5;}return v;}
+  void main(){vec2 uv=gl_FragCoord.xy/r;vec2 p=uv*vec2(r.x/r.y,1.);
+    float w=fb(p*2.+vec2(t*.04,-t*.03)+fb(p*3.-t*.05));
+    vec2 c1=vec2(.3+.08*sin(t*.2),.85)+(m-.5)*.08,c2=vec2(.72+.06*cos(t*.17),.9)-(m-.5)*.08;
+    float b1=exp(-3.5*length((uv-c1)*vec2(1.,1.6)))*(.7+.6*w),b2=exp(-4.5*length((uv-c2)*vec2(1.,1.6)))*(.6+.6*w);
+    vec3 col=vec3(.027,.031,.043)+vec3(.24,.55,1.)*b1*.55+vec3(1.,.76,.24)*b2*.28;
+    float grid=(smoothstep(.985,1.,fract(p.x*14.))+smoothstep(.985,1.,fract(p.y*14.)))*.025*smoothstep(0.,.6,uv.y);
+    col+=grid;col*=smoothstep(0.,.35,uv.y);
+    col+=(h(gl_FragCoord.xy+fract(t))-.5)*.02;
+    gl_FragColor=vec4(col,1.);}`;
+  const mk=(ty,s)=>{const o=gl.createShader(ty);gl.shaderSource(o,s);gl.compileShader(o);return o};
+  const pg=gl.createProgram();gl.attachShader(pg,mk(gl.VERTEX_SHADER,'attribute vec2 p;void main(){gl_Position=vec4(p,0,1);}'));gl.attachShader(pg,mk(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pg);
+  if(gl.getProgramParameter(pg,gl.LINK_STATUS)){
+    gl.useProgram(pg);gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+    const ur=gl.getUniformLocation(pg,'r'),ut=gl.getUniformLocation(pg,'t'),um=gl.getUniformLocation(pg,'m');
+    let mx=.5,my=.5,gx=.5,gy=.5,vis=true;
+    addEventListener('pointermove',e=>{mx=e.clientX/innerWidth;my=1-e.clientY/innerHeight});
+    new IntersectionObserver(es=>vis=es[0].isIntersecting).observe(cv);
+    const fit=()=>{const k=Math.min(devicePixelRatio,1.5)*.5;cv.width=cv.clientWidth*k;cv.height=cv.clientHeight*k;gl.viewport(0,0,cv.width,cv.height)};
+    const ro=new ResizeObserver(fit);ro.observe(cv);fit();
+    const draw=now=>{if(vis){gx+=(mx-gx)*.04;gy+=(my-gy)*.04;gl.uniform2f(ur,cv.width,cv.height);gl.uniform1f(ut,reduce?3:now/1000);gl.uniform2f(um,gx,gy);gl.drawArrays(gl.TRIANGLES,0,3)}if(!reduce)requestAnimationFrame(draw)};
+    requestAnimationFrame(draw);
+  }
+}
+}
+</script>
+</body>
+</html>

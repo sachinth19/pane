@@ -1,0 +1,48 @@
+[package]
+name = "pane"
+version = "1.0.0"
+description = "A Windows 11 style file manager for macOS"
+authors = ["sachinth19"]
+license = "MIT"
+repository = "https://github.com/sachinth19/pane"
+edition = "2021"
+
+[lib]
+name = "pane_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# macos-private-api: see-through window for the Glass look (Options → Appearance)
+tauri = { version = "2", features = ["macos-private-api"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+trash = "5"
+open = "5"
+dirs = "6"
+base64 = "0.22"
+libc = "0.2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-autostart = "2"
+portable-pty = "0.9"
+plist = "1"
+notify = "8"
+sha2 = "0.11"
+sha1 = "0.11"
+md-5 = "0.11"
+
+# Dragging files out of Pane into other apps (src/drag_out.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["std", "NSGeometry", "NSString", "NSURL", "NSData", "NSArray", "NSObject", "NSDate"] }
+objc2-app-kit = { version = "0.3", features = ["std", "NSApplication", "NSResponder", "NSEvent", "NSImage", "NSPasteboard", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSView", "NSWindow", "NSGraphics", "NSSharingService", "NSRunningApplication"] }
+objc2-quick-look-thumbnailing = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "QLThumbnailGenerator", "QLThumbnailGenerationRequest"] }
+block2 = "0.6"
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }

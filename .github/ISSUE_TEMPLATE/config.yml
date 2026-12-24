@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Help opening or installing Pane
+    url: https://github.com/sachinth19/pane#opening-pane-for-the-first-time
+    about: First-launch warnings, "damaged" messages and folder permissions are covered in the README.
+  - name: Report a security problem
+    url: https://github.com/sachinth19/pane/security/advisories/new
+    about: Please report security problems privately, not in a public issue.

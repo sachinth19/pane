@@ -1,0 +1,12 @@
+node_modules
+dist
+src-tauri/target
+src-tauri/gen
+_to_delete
+release
+
+# made from the PNGs before each build (scripts/dmg-background.mjs)
+src-tauri/dmg/background.tiff
+
+# macOS Finder files
+.DS_Store

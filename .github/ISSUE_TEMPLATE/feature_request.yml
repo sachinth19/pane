@@ -1,0 +1,25 @@
+name: Feature request
+description: Suggest an idea or improvement for Pane
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do?
+      description: Describe the problem or the task this would help with.
+      placeholder: When I'm sorting photos, I want to…
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How should it work?
+      description: If Windows File Explorer or another app already does this, tell us how it works there.
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd like to work on this myself
