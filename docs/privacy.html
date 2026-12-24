@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy – Pane</title>
+<link rel="icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#07080b;--panel:#0f1116;--line:rgba(255,255,255,.08);--ink:#f4f5f7;--dim:#8b90a0;--blue:#3d8bff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 Geist,system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--blue)}
+header{border-bottom:1px solid var(--line)}
+.wrap{max-width:760px;margin:0 auto;padding:0 20px}
+header .wrap{display:flex;align-items:center;height:64px;gap:24px}
+.logo{display:flex;align-items:center;gap:9px;font-weight:700;font-size:17px;color:var(--ink);text-decoration:none}
+.logo img{width:28px;height:28px}
+header nav{margin-left:auto;display:flex;gap:20px;font-size:14.5px}
+header nav a{color:var(--dim);text-decoration:none}header nav a:hover{color:var(--ink)}
+main{padding:56px 0 80px}
+h1{font-size:clamp(34px,5vw,48px);letter-spacing:-.035em;line-height:1.1;margin:0}
+.date{color:var(--dim);margin:12px 0 36px}
+.sum{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px 22px;margin-bottom:36px}
+.sum p{margin:0}
+h2{font-size:20px;letter-spacing:-.02em;margin:36px 0 8px}
+p,li{color:#c9ccd6}
+ul{padding-left:22px}li{margin:6px 0}
+footer{border-top:1px solid var(--line);padding:28px 0;color:var(--dim);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px 24px}footer a{color:var(--dim);text-decoration:none}footer a:hover{color:var(--ink)}
+</style>
+</head>
+<body>
+<header><div class="wrap"><a class="logo" href="./"><img src="icon.png" alt="">Pane</a><nav><a href="./">Home</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="https://github.com/sachinth19/pane">GitHub</a></nav></div></header>
+<main class="wrap">
+<h1>Privacy Policy</h1>
+<p class="date">Last updated: 24 December 2026</p>
+<div class="sum"><p><b>In short:</b> Pane doesn't collect, store or send any of your data. There are no accounts, no analytics and no tracking. The only time Pane goes online by itself is to check GitHub for updates.</p></div>
+
+<p>This policy covers Pane, the file manager for macOS, and this website. Pane is made by Sachin (<a href="https://github.com/sachinth19">sachinth19</a>) and is open source, so anyone can check what it does in its <a href="https://github.com/sachinth19/pane">source code</a>.</p>
+
+<h2>What Pane collects</h2>
+<p>Nothing. Pane has no accounts, analytics, crash reporting, advertising or tracking of any kind. Your files, folder names, searches and settings never leave your Mac.</p>
+
+<h2>What stays on your Mac</h2>
+<ul>
+<li><b>Settings</b>, such as your theme, view and keyboard shortcuts, saved on your Mac only.</li>
+<li><b>Thumbnails</b> of pictures and documents, cached in your Library folder so folders open faster. You can delete them anytime from <code>~/Library/Caches/Pane</code>.</li>
+<li><b>The activity log</b> of file changes made in Pane, kept on your Mac. You can clear it from the log window.</li>
+</ul>
+
+<h2>When Pane connects to the internet</h2>
+<ul>
+<li><b>Update checks.</b> Pane asks GitHub whether a newer version exists, and downloads it if you choose to update. Like any website visit, GitHub can see your IP address and that a request was made. GitHub's handling of that is covered by the <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub Privacy Statement</a>.</li>
+<li><b>Things you ask for.</b> If you connect to a server or network drive, or use the built-in terminal, Pane connects where you tell it to. Pane doesn't send anything else along.</li>
+</ul>
+
+<h2>Permissions</h2>
+<p>macOS may ask whether Pane can access folders such as Desktop, Documents, Downloads or external drives. Pane needs this only to show and manage your files, and uses it for nothing else.</p>
+
+<h2>This website</h2>
+<p>This website is hosted by GitHub Pages and loads its font from Google Fonts. When you visit, GitHub and Google receive technical information such as your IP address, as with any website; see the <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub Privacy Statement</a> and the <a href="https://policies.google.com/privacy">Google Privacy Policy</a>. This website uses no cookies, analytics or tracking of its own.</p>
+
+<h2>Children</h2>
+<p>Pane doesn't collect personal information from anyone, including children.</p>
+
+<h2>Changes</h2>
+<p>If this policy changes, the new version will be posted on this page with a new date. Earlier versions can be seen in the website's history on GitHub.</p>
+
+<h2>Contact</h2>
+<p>Questions about privacy? <a href="https://github.com/sachinth19/pane/issues">Open an issue on GitHub</a>.</p>
+</main>
+<footer><div class="wrap"><span>Pane is free and open source.</span><a href="./">Home</a><a href="privacy.html">Privacy Policy</a><a href="terms.html">Terms of Service</a><a href="https://github.com/sachinth19/pane/issues">Contact</a></div></footer>
+</body>
+</html>
