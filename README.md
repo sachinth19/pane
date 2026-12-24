@@ -205,7 +205,7 @@ and report security problems privately as described in [SECURITY.md](SECURITY.md
 
 ## Credits
 
-- Made by **Sachin** ([sachinth19](https://github.com/sachinth19)) and **Marcus** ([marcusoreo23](https://github.com/marcusoreo23))
+- Made by **Sachin** ([sachinth19](https://github.com/sachinth19))
 - Built with [Tauri](https://tauri.app), [React](https://react.dev) and [Fluent UI React](https://react.fluentui.dev)
 - Icons: [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) (MIT)
 - Font: [Selawik](https://github.com/microsoft/Selawik) (SIL Open Font License 1.1, see `src/fonts/Selawik-LICENSE.txt`)
