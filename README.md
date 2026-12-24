@@ -2,7 +2,7 @@
 
 <h1 align="center">Pane for Mac</h1>
 
-<p align="center"><a href="https://sachinth19.github.io/pane/"><b>Website</b></a> · <a href="../../releases/latest"><b>Download</b></a></p>
+<p align="center"><a href="https://sachinth19.github.io/pane/"><b>Website</b></a> · <a href="../../releases/latest"><b>Download</b></a> · <a href="https://sachinth19.github.io/pane/privacy.html">Privacy</a> · <a href="https://sachinth19.github.io/pane/terms.html">Terms</a></p>
 
 <p align="center"><a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/contributions-welcome-3d8bff" alt="Contributions welcome"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey" alt="MIT license"></a></p>
 
@@ -212,6 +212,11 @@ and report security problems privately as described in [SECURITY.md](SECURITY.md
 
 Pane is an independent project. It is not affiliated with or endorsed by Microsoft or Apple.
 Windows is a trademark of Microsoft Corporation.
+
+## Privacy and terms
+
+Pane collects no data: no accounts, no analytics, no tracking. It only goes online to check this repository for updates.
+Read the [Privacy Policy](https://sachinth19.github.io/pane/privacy.html) and the [Terms of Service](https://sachinth19.github.io/pane/terms.html).
 
 ## License
 
