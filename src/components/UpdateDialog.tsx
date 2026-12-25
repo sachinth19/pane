@@ -19,7 +19,7 @@ interface Props {
 function Notes({ text }: { text: string }) {
   const lines = text.replace(/\r/g, "").split("\n").map((l) => l.trimEnd());
   const bold = (s: string) => s
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1") // links → their text
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1") // links -> their text
     .split(/(\*\*[^*]+\*\*)/g)
     .map((part, i) => (part.startsWith("**") && part.endsWith("**") ? <b key={i}>{part.slice(2, -2)}</b> : <Fragment key={i}>{part}</Fragment>));
   const blocks: React.ReactNode[] = [];

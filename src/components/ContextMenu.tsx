@@ -3,7 +3,7 @@ import { pointMenu, SUB_MENU } from "../menuPos";
 import { Menu, MenuTrigger, MenuPopover, MenuList, MenuItem, MenuDivider, Spinner } from "@fluentui/react-components";
 import type { PositioningVirtualElement } from "@fluentui/react-components";
 import {
-  Eye20Regular, Wrench20Regular, Edit20Regular, BranchCompare20Regular, ShieldCheckmark20Regular, SplitHorizontal20Regular, Merge20Regular, Open20Regular, Cut20Regular, Copy20Regular, ClipboardPaste20Regular, Rename20Regular,
+  Eye20Regular, Wrench20Regular, Flash20Regular, Edit20Regular, BranchCompare20Regular, ShieldCheckmark20Regular, SplitHorizontal20Regular, Merge20Regular, Open20Regular, Cut20Regular, Copy20Regular, ClipboardPaste20Regular, Rename20Regular,
   Delete20Regular, Info20Regular, FolderAdd20Regular, DocumentAdd20Regular, ArrowClockwise20Regular,
   DocumentCopy20Regular, AppsList20Regular, AppGeneric20Regular, TabAdd20Regular, StarAdd20Regular,
   StarDismiss20Regular, ArrowUndo20Regular, FolderOpen20Regular, WindowConsole20Regular, Code20Regular,
@@ -16,7 +16,7 @@ import {
   RotateLeft20Regular, RotateRight20Regular, FlipHorizontal20Regular, ResizeImage20Regular, ArrowSwap20Regular,
   LocationOff20Regular, Circle12Filled, Mail20Regular, Chat20Regular, Wifi120Regular, Desktop20Regular,
   ArrowDownload20Regular, DocumentText20Regular as Docs20, MoreHorizontal20Regular, Checkmark12Regular, Delete20Regular as Bin20,
-  LayerDiagonal20Regular,
+  LayerDiagonal20Regular, LockClosed20Regular, LockOpen20Regular, Stack20Regular,
 } from "@fluentui/react-icons";
 import { AppIcon } from "../fileIcons";
 
@@ -61,13 +61,19 @@ interface Props {
   devApps: { vscode: boolean; iterm: boolean };
   /** Terminal / iTerm / VS Code at the selected item (or this folder, from the background menu). */
   onOpenIn: (app: "terminal" | "iterm" | "vscode") => void;
-  /** Exactly one archive (.zip, .rar, .7z, .tar…) is selected. */
+  /** Exactly one archive (.zip, .rar, .7z, .tar...) is selected. */
   isArchive: boolean;
   /** Exactly one app is selected. */
   isApp: boolean;
   onUninstall: () => void;
   onExtract: () => void;
   onCompress: () => void;
+  onEncrypt: () => void;
+  /** Collect the selection on the Drop Stack shelf. */
+  onAddToStack: () => void;
+  /** One .zip selected: Decrypt... (extract with its password). */
+  canDecrypt: boolean;
+  onDecrypt: () => void;
   /** Looking at the Trash: items can be put back, and the Trash emptied. */
   inTrash: boolean;
   onPutBack: () => void;
@@ -75,7 +81,7 @@ interface Props {
   /** service: "airdrop" | "mail" | "messages"; none for the full Share menu. */
   onShare: (service?: string) => void;
   onSendTo: (where: SendTo) => void;
-  /** Every selected item is a picture (rotate, resize, convert…). */
+  /** Every selected item is a picture (rotate, resize, convert...). */
   imagesOnly: boolean;
   onImage: (op: ImageOp, format?: string) => void;
   /** The selection can become one PDF (PDFs and pictures). */
@@ -83,8 +89,11 @@ interface Props {
   /** Exactly one PDF is selected. */
   canSplitPdf: boolean;
   /** Tools ▸ (view, edit, compare, checksums, split/join). */
-  tools: { view: boolean; edit: boolean; compare: boolean; checksums: boolean; verify: boolean; split: boolean; join: boolean };
-  onTool: (tool: "view" | "edit" | "compare" | "checksums" | "verify" | "split" | "join") => void;
+  tools: { view: boolean; edit: boolean; compare: boolean; checksums: boolean; verify: boolean; split: boolean; join: boolean; test: boolean; browse: boolean };
+  /** The user's own commands that fit the selection (Options > Custom actions). */
+  actions: { id: string; name: string }[];
+  onAction: (id: string) => void;
+  onTool: (tool: "view" | "edit" | "compare" | "checksums" | "verify" | "split" | "join" | "test" | "browse") => void;
   onCombinePdf: () => void;
   onSplitPdf: () => void;
   /** Tags on the selection: "all" items have it, "some", or none. */
@@ -272,10 +281,21 @@ export function ContextMenu(p: Props) {
                 {p.tools.verify && <MenuItem icon={<ShieldCheckmark20Regular />} onClick={() => p.onTool("verify")}>Verify checksums</MenuItem>}
                 {p.tools.split && <MenuItem icon={<SplitHorizontal20Regular />} onClick={() => p.onTool("split")}>Split into parts…</MenuItem>}
                 {p.tools.join && <MenuItem icon={<Merge20Regular />} onClick={() => p.onTool("join")}>Join parts</MenuItem>}
+                {(p.tools.test || p.tools.browse) && <MenuDivider />}
+                {p.tools.test && <MenuItem icon={<ShieldCheckmark20Regular />} onClick={() => p.onTool("test")}>Test archive</MenuItem>}
+                {p.tools.browse && <MenuItem icon={<FolderZip20Regular />} onClick={() => p.onTool("browse")}>Open as archive</MenuItem>}
+              </Sub>
+            )}
+            {p.actions.length > 0 && (
+              <Sub icon={<Flash20Regular />} label="Actions">
+                {p.actions.map((a) => <MenuItem key={a.id} onClick={() => p.onAction(a.id)}>{a.name || "Untitled action"}</MenuItem>)}
               </Sub>
             )}
             {p.isApp && <MenuItem icon={<AppsListDetail20Regular />} onClick={p.onUninstall}>Uninstall…</MenuItem>}
             <MenuItem icon={<FolderZip20Regular />} onClick={p.onCompress}>Compress to ZIP file…</MenuItem>
+            <MenuItem icon={<LockClosed20Regular />} onClick={p.onEncrypt}>Encrypt…</MenuItem>
+            {p.canDecrypt && <MenuItem icon={<LockOpen20Regular />} onClick={p.onDecrypt}>Decrypt…</MenuItem>}
+            <MenuItem icon={<Stack20Regular />} onClick={p.onAddToStack}>Add to Drop Stack</MenuItem>
             {p.single && <OpenIn devApps={p.devApps} onOpenIn={p.onOpenIn} />}
             {p.singleFolder && (
               p.isFavorite

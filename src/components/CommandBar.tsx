@@ -8,7 +8,7 @@ import {
   AddCircle20Regular, Cut20Regular, Copy20Regular, ClipboardPaste20Regular, Rename20Regular,
  Delete20Regular, ArrowSort20Regular, Grid20Regular, MoreHorizontal20Regular,
   FolderAdd20Regular, TextBulletListLtr20Regular, ChevronDown12Regular,
-  Info20Regular, Eye20Regular, ArrowUndo20Regular, AppsList20Regular, SplitVertical20Regular,
+  Info20Regular, Stack20Regular, Flowchart20Regular, Eye20Regular, ArrowUndo20Regular, AppsList20Regular, SplitVertical20Regular,
   DocumentCopy20Regular, DataPie20Regular, ArrowSync20Regular, Settings20Regular, TabArrowLeft20Regular,
   History20Regular,
   TextBulletListTree20Regular,
@@ -16,11 +16,11 @@ import {
 import { NewItems } from "./ContextMenu";
 import {
   WindowConsole20Regular, Filter20Regular, LayerDiagonal20Regular, Broom20Regular, Globe20Regular, Search20Regular,
-  ColumnTriple20Regular,
+  ColumnTriple20Regular, Image20Regular,
 } from "@fluentui/react-icons";
 import type { ExtraColumn } from "../settings";
 import type { NewFileKind } from "../api";
-import type { SortKey, ViewMode } from "../types";
+import type { GroupBy, SortKey, ViewMode } from "../types";
 import { VIEW_ORDER, VIEW_LABELS } from "../types";
 
 interface Props {
@@ -51,6 +51,12 @@ interface Props {
   canCreate: boolean;
   onUndo: () => void;
   onToggleDetails: () => void;
+  stackOpen: boolean;
+  groupBy: GroupBy;
+  onGroupBy: (g: GroupBy) => void;
+  /** Showing search results (Group by Folder only makes sense there). */
+  searching: boolean;
+  onToggleStack: () => void;
   onNewKind: (kind: NewFileKind) => void;
   split: boolean;
   onToggleSplit: () => void;
@@ -69,6 +75,7 @@ interface Props {
   onOrganise: () => void;
   onOrphans: () => void;
   onActivityLog: () => void;
+  onRules: () => void;
   onConnect: () => void;
   onPalette: () => void;
   columns: ExtraColumn[];
@@ -108,9 +115,10 @@ export function CommandBar(p: Props) {
 
       <Menu
         positioning={DROP_MENU}
-        checkedValues={{ sort: [p.sortKey], dir: [p.sortAsc ? "asc" : "desc"] }}
+        checkedValues={{ sort: [p.sortKey], dir: [p.sortAsc ? "asc" : "desc"], group: [p.groupBy] }}
         onCheckedValueChange={(_, d) => {
-          if (d.name === "sort") p.onSort(d.checkedItems[0] as SortKey, p.sortAsc);
+          if (d.name === "group") p.onGroupBy(d.checkedItems[0] as GroupBy);
+          else if (d.name === "sort") p.onSort(d.checkedItems[0] as SortKey, p.sortAsc);
           else p.onSort(p.sortKey, d.checkedItems[0] === "asc");
         }}
       >
@@ -123,6 +131,14 @@ export function CommandBar(p: Props) {
             <MenuDivider />
             <MenuItemRadio name="dir" value="asc">Ascending</MenuItemRadio>
             <MenuItemRadio name="dir" value="desc">Descending</MenuItemRadio>
+            <MenuDivider />
+            <MenuGroupHeader>Group by</MenuGroupHeader>
+            <MenuItemRadio name="group" value="none">(None)</MenuItemRadio>
+            <MenuItemRadio name="group" value="date">Date modified</MenuItemRadio>
+            <MenuItemRadio name="group" value="type">Type</MenuItemRadio>
+            <MenuItemRadio name="group" value="size">Size</MenuItemRadio>
+            <MenuItemRadio name="group" value="name">Name</MenuItemRadio>
+            <MenuItemRadio name="group" value="folder" disabled={!p.searching}>Folder (search results)</MenuItemRadio>
           </MenuList>
         </MenuPopover>
       </Menu>
@@ -152,6 +168,9 @@ export function CommandBar(p: Props) {
               </MenuItemRadio>
             ))}
             <MenuDivider />
+            <MenuItemRadio name="view" value="columns" icon={<ColumnTriple20Regular />}>{VIEW_LABELS.columns}</MenuItemRadio>
+            <MenuItemRadio name="view" value="gallery" icon={<Image20Regular />}>{VIEW_LABELS.gallery}</MenuItemRadio>
+            <MenuDivider />
             <MenuGroupHeader>Show</MenuGroupHeader>
             <MenuItemCheckbox name="show" value="hidden" icon={<Eye20Regular />}>Hidden items</MenuItemCheckbox>
             <MenuItemCheckbox name="show" value="flat" icon={<TextBulletListTree20Regular />} secondaryContent={keyLabel("flatView")}>Files from subfolders (flat view)</MenuItemCheckbox>
@@ -180,6 +199,7 @@ export function CommandBar(p: Props) {
             <MenuItem icon={<DataPie20Regular />} disabled={!p.canScan} onClick={p.onBigFiles}>What's taking up space…</MenuItem>
             <MenuItem icon={<Broom20Regular />} onClick={p.onOrphans}>Leftovers of deleted apps…</MenuItem>
             <MenuItem icon={<History20Regular />} onClick={p.onActivityLog}>Activity log</MenuItem>
+            <MenuItem icon={<Flowchart20Regular />} onClick={p.onRules}>Folder rules…</MenuItem>
             <MenuDivider />
             <MenuItem icon={<Info20Regular />} secondaryContent="Alt+Enter" onClick={p.onProperties}>Properties</MenuItem>
             <MenuItem icon={<ArrowSync20Regular />} onClick={p.onCheckUpdates}>Check for updates…</MenuItem>
@@ -193,6 +213,7 @@ export function CommandBar(p: Props) {
       <button className={"cmd" + (p.terminal ? " on" : "")} onClick={p.onToggleTerminal} title={"Terminal (Ctrl+`)"}><WindowConsole20Regular /><span>Terminal</span></button>
       <button className={"cmd" + (p.split ? " on" : "")} onClick={p.onToggleSplit} title={"Show two folders side by side (Ctrl+\\)"}><SplitVertical20Regular /><span>Split</span></button>
       <button className={"cmd" + (p.detailsOpen ? " on" : "")} onClick={p.onToggleDetails} title="Details pane (Alt+Shift+P)"><Info20Regular /><span>Details</span></button>
+      <button className={"cmd" + (p.stackOpen ? " on" : "")} onClick={p.onToggleStack} title="Drop Stack: collect files from many folders, then copy or move them together"><Stack20Regular /><span>Stack</span></button>
     </div>
   );
 }

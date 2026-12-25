@@ -51,6 +51,8 @@ export interface Crumb { label: string; path: string }
 
 /** The virtual "This PC" page (drives and main folders). */
 export const THIS_PC = "::thispc";
+/** Files you opened lately (sidebar > Recents). */
+export const RECENTS = "::recents";
 /** "::tag:Red" lists everything tagged Red. */
 export const TAG_PREFIX = "::tag:";
 /** Inside an archive: "::archive:/path/to/file.zip!/Folder/sub" (empty after "!/" for the top). */
@@ -62,21 +64,26 @@ export function archParts(path: string): { archive: string; inner: string } | nu
   const i = rest.indexOf("!/");
   return i < 0 ? { archive: rest, inner: "" } : { archive: rest.slice(0, i), inner: rest.slice(i + 2).replace(/\/+$/, "") };
 }
-/** Archives Pane can open like folders (bsdtar reads them all). */
-export const isBrowsableArchive = (name: string) => /\.(zip|jar|7z|rar|tar|tgz|tbz2?|txz|iso|cpio|xar|tar\.(gz|bz2|xz|zst))$/i.test(name);
+/** Archives Pane can open like folders (bsdtar reads them all), split ones ("x.zip.001") too. */
+export const isBrowsableArchive = (name: string) =>
+  /\.(zip|zipx|jar|war|apk|ipa|cbz|cbr|cb7|7z|rar|tar|tgz|tbz2?|txz|tzst|iso|cpio|xar|pkg|deb|rpm|cab|lzh|lha|tar\.(gz|bz2|xz|zst|lz4|lzma|z))(\.001)?$/i.test(name);
+/** Archives opened from inside other archives: their temporary copy -> where they are in the outer one. */
+const archAlias = new Map<string, string>();
+export const setArchiveAlias = (real: string, virtual: string) => { archAlias.set(real, virtual); };
 /** Pages that aren't real folders (This PC, tag lists): nothing can be created or dropped there. */
 export const isVirtual = (path: string) => path.startsWith("::");
 let bootName = "Macintosh HD";
 export const setBootName = (name: string) => { bootName = name; };
 
-/** Breadcrumbs, Windows style: This PC > Macintosh HD > Users > …, or This PC > SanDisk > … for drives. */
+/** Breadcrumbs, Windows style: This PC > Macintosh HD > Users > ..., or This PC > SanDisk > ... for drives. */
 export function crumbs(path: string): Crumb[] {
   // A list of everything with one tag: no folders above it.
+  if (path === RECENTS) return [{ label: "Recents", path }];
   if (path.startsWith(TAG_PREFIX)) return [{ label: `Tag: ${path.slice(TAG_PREFIX.length)}`, path }];
   // Inside an archive: the folders down to the archive, then the folders inside it.
   const arc = archParts(path);
   if (arc) {
-    const outer = crumbs(arc.archive);
+    const outer = crumbs(archAlias.get(arc.archive) ?? arc.archive);
     outer[outer.length - 1] = { ...outer[outer.length - 1], path: archPath(arc.archive) };
     let acc = "";
     for (const part of arc.inner.split("/").filter(Boolean)) {
@@ -131,7 +138,7 @@ export function baseName(path: string): string {
 /**
  * Turns a pasted or typed location into a plain path: strips quotes (from "Copy as path" in Pane
  * or Windows), file:// links, Terminal-style escaped spaces, expands ~ to the home folder, and adds the
- * leading / that's often missing (Users/…, Volumes/…).
+ * leading / that's often missing (Users/..., Volumes/...).
  */
 export function cleanPath(input: string, home: string): string {
   let t = input.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? "";

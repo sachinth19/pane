@@ -1,11 +1,11 @@
-// Keyboard shortcuts: every action Pane has a key for, its default keys, and the person's own
-// choices (Options → Keyboard shortcuts). "Mod" means Ctrl or ⌘, so both work like they always have.
+// Keyboard shortcuts: every action Pane has a key for, its default keys, and the user's own
+// choices (Options > Keyboard shortcuts). "Mod" means Ctrl or ⌘, so both work like they always have.
 
 export type ActionId =
   | "palette" | "connect" | "terminal" | "quicklook" | "newFolder" | "copyPath" | "selectAll" | "undo"
   | "copy" | "cut" | "paste" | "reopenTab" | "newTab" | "split" | "closeTab" | "editAddress" | "search"
   | "refresh" | "delete" | "properties" | "detailsPane" | "back" | "forward" | "up" | "open" | "rename"
-  | "activityLog" | "copyToOther" | "moveToOther" | "view" | "edit" | "flatView" | "nextTab" | "prevTab";
+  | "activityLog" | "copyToOther" | "moveToOther" | "view" | "edit" | "flatView" | "nextTab" | "prevTab" | "filterBar";
 
 export const ACTIONS: { id: ActionId; label: string; keys: string[] }[] = [
   { id: "open", label: "Open", keys: ["Enter"] },
@@ -30,6 +30,7 @@ export const ACTIONS: { id: ActionId; label: string; keys: string[] }[] = [
   { id: "refresh", label: "Refresh", keys: ["Mod+R", "F5"] },
   { id: "editAddress", label: "Edit the address", keys: ["Mod+L", "Alt+D"] },
   { id: "search", label: "Search", keys: ["Mod+F", "Mod+E"] },
+  { id: "filterBar", label: "Filter this folder by name", keys: ["Mod+I"] },
   { id: "palette", label: "Go to anything", keys: ["Mod+K"] },
   { id: "connect", label: "Connect to server", keys: ["Mod+Shift+K"] },
   { id: "newTab", label: "New tab", keys: ["Mod+T"] },

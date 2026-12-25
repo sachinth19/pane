@@ -31,8 +31,8 @@ cp "$B/macos/Pane.app.tar.gz" "$OUT/Pane.app.tar.gz"
 # latest.json tells installed copies of Pane where the new version is.
 SIG=$(cat "$B/macos/Pane.app.tar.gz.sig")
 URL="https://github.com/$REPO/releases/download/v$VERSION/Pane.app.tar.gz"
-VERSION="$VERSION" SIG="$SIG" URL="$URL" node -e '
-  const { VERSION, SIG, URL } = process.env;
+VERSION="$VERSION" SIG="$SIG" URL="$URL" OUTFILE="$OUT/latest.json" node -e '
+  const { VERSION, SIG, URL, OUTFILE } = process.env;
   const p = { signature: SIG, url: URL };
   // This version's CHANGELOG section, shown in Pane's update window.
   const log = require("fs").readFileSync("CHANGELOG.md", "utf8").split("\n");
@@ -41,8 +41,9 @@ VERSION="$VERSION" SIG="$SIG" URL="$URL" node -e '
   if (start >= 0) { const end = log.findIndex((l, i) => i > start && l.startsWith("## ")); notes = log.slice(start + 1, end < 0 ? undefined : end).join("\n").trim(); }
   const json = { version: VERSION, notes: notes || "See CHANGELOG.md", pub_date: new Date().toISOString(),
     platforms: { "darwin-aarch64": p, "darwin-x86_64": p, "darwin-universal": p } };
-  require("fs").writeFileSync(process.argv[1], JSON.stringify(json, null, 2) + "\n");
-' "$OUT/latest.json"
+  require("fs").writeFileSync(OUTFILE, JSON.stringify(json, null, 2) + "\n");
+'
+test -s "$OUT/latest.json" || { echo "latest.json wasn't written" >&2; exit 1; }
 
 echo
 echo "Ready in $OUT:"

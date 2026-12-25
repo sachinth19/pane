@@ -1,8 +1,36 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
-- New default look: the Black theme, without glass
+Search
+- Filters: `kind:pdf`, `size:>100mb`, `date:lastweek`, `ext:`, `tag:`, `in:` and `content:`
+- `|` for OR, `-` for NOT, "exact phrases", wildcards and `/regex/`
+- Suggestions while you type, and your recent searches when the box is empty
+- Matches are highlighted; content searches show the matching line
+- Skips node_modules, .git and cache folders (you can turn this off in Options)
+
+Views
+- Column view, with a preview of the selected file
+- Gallery view: all photos and videos under a folder, grouped by month
+- Group by date, type, size, name or folder (in the Sort menu)
+- Filter bar: Ctrl/⌘+I filters the current folder by name
+- Recents in the sidebar, under Quick access
+- Black is the default theme again. Glass is still in Options.
+
+Archives and encryption
+- Encrypt / Decrypt any files or folders with AES-256 and an optional password hint
+- Password-protected zips now use AES-256 and can include a hint
+- Drag files out of a zip or RAR straight into Finder or other apps
+- Open archives inside archives, split archives (.zip.001, .z01) and many more formats (jar, apk, cbz/cbr, deb, rpm, cab, pkg, tar.zst...)
+- Extract single .gz, .xz and .bz2 files
+- Test archive, to check a file for damage
+- Add files to an open zip by dropping or pasting, and delete items from it
+
+Other
+- Folder rules: tidy folders automatically while Pane is open (for example, move PDFs from Downloads to Documents), with a preview
+- Drop Stack: collect files from different folders, then copy or move them all at once
+- Custom actions: your own shell commands in the right-click menu (Options > Custom actions)
+- Finder right-click menu: Open, Compress, Extract and Encrypt with Pane (turn it on in Options)
 
 ## 1.0.0
 

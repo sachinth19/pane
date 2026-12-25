@@ -1,5 +1,5 @@
 //! Checksums (make and verify), and splitting big files into parts and joining them back,
-//! like Double Commander's File → Calculate checksum / Split / Combine.
+//! like Double Commander's File > Calculate checksum / Split / Combine.
 
 use md5::Md5;
 use serde::Serialize;
@@ -179,7 +179,7 @@ pub async fn save_checksums<R: Runtime>(app: AppHandle<R>, paths: Vec<String>, a
     .map_err(|e| e.to_string())?
 }
 
-/// Splits a file into parts of `part_size` bytes: "name.001", "name.002"… next to it.
+/// Splits a file into parts of `part_size` bytes: "name.001", "name.002"... next to it.
 #[tauri::command]
 pub async fn split_file<R: Runtime>(app: AppHandle<R>, path: String, part_size: u64) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || split(&PathBuf::from(&path), part_size, ticker(&app, Path::new(&path))).map_err(|e| e.to_string()))
@@ -226,7 +226,7 @@ fn split(src: &Path, part_size: u64, mut tick: impl FnMut(u64, u64)) -> io::Resu
     Ok(made)
 }
 
-/// Joins "name.001", "name.002"… back into "name" (or "name (joined)" if that exists).
+/// Joins "name.001", "name.002"... back into "name" (or "name (joined)" if that exists).
 #[tauri::command]
 pub async fn join_parts<R: Runtime>(app: AppHandle<R>, path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || join(&PathBuf::from(&path), ticker(&app, Path::new(&path))).map_err(|e| e.to_string()))

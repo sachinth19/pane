@@ -4,6 +4,8 @@ import {
 } from "@fluentui/react-icons";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { crumbs, THIS_PC } from "../format";
+import { suggest, recentSearches, forgetSearches, SEARCH_TIPS } from "../searchQuery";
+import type { Suggestion } from "../searchQuery";
 import { FileIcon, ThisPCIcon } from "../fileIcons";
 
 interface Props {
@@ -31,6 +33,26 @@ export const AddressRow = forwardRef<AddressRowHandle, Props>(function AddressRo
   const inputRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const crumbsRef = useRef<HTMLDivElement>(null);
+  // search suggestions: keywords and values while typing, recent searches when empty
+  const [sugOpen, setSugOpen] = useState(false);
+  const [sugIdx, setSugIdx] = useState(0);
+  const [cursor, setCursor] = useState(0);
+  const sug = (() => {
+    if (!sugOpen) return { from: 0, to: 0, items: [] as Suggestion[], recent: false };
+    if (!p.search.trim()) {
+      const rec: Suggestion[] = recentSearches().map((r) => ({ insert: r, label: r }));
+      return { from: 0, to: p.search.length, items: rec.length ? rec : SEARCH_TIPS, recent: rec.length > 0 };
+    }
+    return { ...suggest(p.search, cursor), recent: false };
+  })();
+  const pick = (it: Suggestion) => {
+    if (!it.insert && !sug.recent) return;
+    const next = sug.recent ? it.insert : p.search.slice(0, sug.from) + it.insert + p.search.slice(sug.to);
+    p.onSearch(next);
+    const at = sug.recent ? next.length : sug.from + it.insert.length;
+    window.setTimeout(() => { searchRef.current?.focus(); searchRef.current?.setSelectionRange(at, at); setCursor(at); }, 0);
+    setSugIdx(0);
+  };
   // A long path keeps its end (the folder you're in) in view; the start is what gets hidden.
   useEffect(() => {
     const el = crumbsRef.current;
@@ -109,9 +131,34 @@ export const AddressRow = forwardRef<AddressRowHandle, Props>(function AddressRo
           disabled={p.searchDisabled}
           placeholder={`Search ${folderName}`}
           value={p.search}
-          onChange={(e) => p.onSearch(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Escape") { p.onSearch(""); e.currentTarget.blur(); } e.stopPropagation(); }}
+          spellCheck={false}
+          aria-autocomplete="list"
+          onFocus={() => { setSugOpen(true); setSugIdx(0); }}
+          onBlur={() => window.setTimeout(() => setSugOpen(false), 120)}
+          onSelect={(e) => setCursor(e.currentTarget.selectionStart ?? 0)}
+          onChange={(e) => { p.onSearch(e.target.value); setCursor(e.target.selectionStart ?? e.target.value.length); setSugOpen(true); setSugIdx(0); }}
+          onKeyDown={(e) => {
+            const n = sug.items.length;
+            if (n && e.key === "ArrowDown") { e.preventDefault(); setSugIdx((i) => (i + 1) % n); }
+            else if (n && e.key === "ArrowUp") { e.preventDefault(); setSugIdx((i) => (i - 1 + n) % n); }
+            else if (n && (e.key === "Tab" || (e.key === "Enter" && !sug.recent && sug.items[sugIdx]?.insert))) { e.preventDefault(); pick(sug.items[sugIdx]); }
+            else if (n && e.key === "Enter" && sug.recent) { e.preventDefault(); pick(sug.items[sugIdx]); setSugOpen(false); }
+            else if (e.key === "Escape") { if (sugOpen && n) setSugOpen(false); else { p.onSearch(""); e.currentTarget.blur(); } }
+            e.stopPropagation();
+          }}
         />
+        {sugOpen && sug.items.length > 0 && (
+          <div className="search-sug" role="listbox" onMouseDown={(e) => e.preventDefault()}>
+            {sug.recent && <div className="sug-head"><span>Recent searches</span><button onClick={() => { forgetSearches(); setSugOpen(false); }}>Clear</button></div>}
+            {!sug.recent && !p.search.trim() && <div className="sug-head"><span>Search tips</span></div>}
+            {sug.items.map((it, i) => (
+              <div key={it.label} role="option" aria-selected={i === sugIdx} className={"sug" + (i === sugIdx ? " on" : "") + (!it.insert && !sug.recent ? " plain" : "")}
+                onMouseEnter={() => setSugIdx(i)} onClick={() => pick(it)}>
+                <code>{it.label}</code>{it.hint && <span>{it.hint}</span>}
+              </div>
+            ))}
+          </div>
+        )}
         <Search20Regular className="search-icon" />
       </div>
     </div>

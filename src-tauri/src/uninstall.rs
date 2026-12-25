@@ -123,7 +123,7 @@ pub(crate) fn belongs(entry: &str, bundle_id: &str, names: &[String]) -> Option<
         if e == n || e == squashed {
             return Some(false);
         }
-        // Crash reports: "AppName_2026-12-19-101010_Mac.ips", "AppName-2026-….ips"
+        // Crash reports: "AppName_2026-12-19-101010_Mac.ips", "AppName-2026-....ips"
         if (e.starts_with(&format!("{n}_")) || e.starts_with(&format!("{n}-"))) && (e.ends_with(".ips") || e.ends_with(".crash") || e.ends_with(".diag")) {
             return Some(false);
         }
@@ -256,13 +256,13 @@ pub struct Orphan {
     id: String,
     items: Vec<Leftover>,
     size: u64,
-    /// Another app from the same company is installed (com.google.…), so this may still be
+    /// Another app from the same company is installed (com.google....), so this may still be
     /// in use by it: not ticked by default.
     same_company: bool,
 }
 
 /// Turns a file name in ~/Library into the app ID it's named after, if it looks like one:
-/// "com.brave.Browser.plist" → "com.brave.Browser", "ABCDE12345.com.foo.Bar" → "com.foo.Bar".
+/// "com.brave.Browser.plist" -> "com.brave.Browser", "ABCDE12345.com.foo.Bar" -> "com.foo.Bar".
 pub(crate) fn id_from_name(name: &str) -> Option<String> {
     let mut n = name.to_string();
     for suffix in [".plist", ".savedState", ".binarycookies", ".sfl2", ".sfl3"] {

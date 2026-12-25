@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronUp12Regular, ChevronDown12Regular } from "@fluentui/react-icons";
+import { ChevronUp12Regular, ChevronDown12Regular, ChevronRight12Regular } from "@fluentui/react-icons";
+import { ColumnsShell, PeekColumn, TrailColumn, columnTrail } from "./ColumnParts";
 import type { Entry, MediaInfo } from "../api";
 import type { ExtraColumn } from "../settings";
 import { tagHex } from "./ContextMenu";
-import type { SortKey, ViewMode } from "../types";
+import type { Group, SortKey, ViewMode } from "../types";
+import { highlightParts } from "../searchQuery";
 import { VIEW_ORDER } from "../types";
 import { FileIcon } from "../fileIcons";
 import { Thumb } from "./Thumb";
@@ -36,10 +38,21 @@ interface Props {
   dirSizes?: Map<string, number>;
   /** Narrow version for split view: no Type column. */
   compact?: boolean;
-  /** Extra columns chosen in View → Columns. */
+  /** Extra columns chosen in View > Columns. */
   extraCols?: ExtraColumn[];
   /** Picture sizes and running times, for those columns. */
   media?: Record<string, MediaInfo>;
+  /** Group by: sections in order, each a run of `entries` (collapsed ones have none). */
+  groups?: Group[] | null;
+  onToggleGroup?: (key: string) => void;
+  /** Words to highlight in names (search results). */
+  highlight?: string[];
+  /** Searches inside files: the matching line of each result. */
+  snippets?: Record<string, string>;
+  /** Column view: where it starts, and how to go to a folder (selecting an item in it). */
+  home?: string;
+  showHidden?: boolean;
+  onGo?: (dir: string, select?: string) => void;
 }
 
 const COLS: { key: SortKey; label: string; width: number; align?: "right"; searchOnly?: boolean; extra?: boolean }[] = [
@@ -54,7 +67,7 @@ const COLS: { key: SortKey; label: string; width: number; align?: "right"; searc
   { key: "duration", label: "Length", width: 80, align: "right", extra: true },
 ];
 
-/** 3725 s → "1:02:05", 75 s → "1:15". */
+/** 3725 s -> "1:02:05", 75 s -> "1:15". */
 export const clock = (s: number) => {
   const t = Math.round(s), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
@@ -215,6 +228,7 @@ export function FileView(p: Props) {
       acc += ev.deltaY;
       if (Math.abs(acc) < 40) return;
       const i = VIEW_ORDER.indexOf(live.current.view);
+      if (i < 0) { acc = 0; return; } // gallery and columns have no size steps
       const next = VIEW_ORDER[Math.max(0, Math.min(VIEW_ORDER.length - 1, i + (acc > 0 ? 1 : -1)))];
       acc = 0;
       if (next !== live.current.view) live.current.onView(next);
@@ -246,7 +260,19 @@ export function FileView(p: Props) {
   const name = (e: Entry, tagsInline = false) =>
     p.renaming === e.path
       ? <RenameBox entry={e} onCommit={(n) => p.onRenameCommit(e, n)} onCancel={p.onRenameCancel} />
-      : <span className="name-text">{tagsInline && <TagDots e={e} />}{e.name}</span>;
+      : <span className="name-text">{tagsInline && <TagDots e={e} />}{hl(e.name)}</span>;
+  const hl = (n: string) => !p.highlight?.length ? n
+    : highlightParts(n, p.highlight).map(([t, m], k) => m ? <mark key={k} className="hit">{t}</mark> : <span key={k}>{t}</span>);
+  /** Group headers between runs of items (Group by), or just the items. */
+  const grouped = (render: (e: Entry, i: number) => React.ReactNode, headerClass: string) => !p.groups?.length
+    ? p.entries.map(render)
+    : p.groups.map((g) => [
+        <div key={"g:" + g.key} className={"group-head " + headerClass + (g.collapsed ? " collapsed" : "")}
+          onMouseDown={(ev) => ev.stopPropagation()} onClick={() => p.onToggleGroup?.(g.key)}>
+          <ChevronDown12Regular className="group-chev" /><span>{g.label}</span><small>{g.count}</small><i />
+        </div>,
+        ...p.entries.slice(g.start, g.start + g.len).map((e, j) => render(e, g.start + j)),
+      ]);
 
   const itemClass = (e: Entry) =>
     (p.selected.has(e.path) ? " selected" : "") + (p.cutPaths.has(e.path) || e.hidden ? " dim" : "");
@@ -269,17 +295,56 @@ export function FileView(p: Props) {
   const marquee = box && <div className="marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />;
   const empty = p.entries.length === 0 && <div className="empty">{p.emptyText}</div>;
 
+  if (p.view === "columns") {
+    const one = p.selected.size === 1 ? p.entries.find((e) => p.selected.has(e.path)) : undefined;
+    const go = p.onGo ?? (() => {});
+    return (
+      <ColumnsShell stamp={p.currentPath + "|" + (one?.path ?? "")}>
+        {columnTrail(p.currentPath, p.home ?? "").map(([dir, next]) => (
+          <TrailColumn key={dir} dir={dir} next={next} showHidden={!!p.showHidden} onGo={go} />
+        ))}
+        <div ref={scrollRef} className="file-area mcol current" {...background}>
+          {p.entries.map((e, i) => (
+            <div key={e.path} {...item(e, i)} className={"mrow" + itemClass(e)} title={e.name}>
+              <FileIcon isDir={e.is_dir} ext={e.extension} size={16} path={e.path} />
+              <span className="mname">{name(e)}</span>
+              {e.is_dir && e.extension !== "app" && <ChevronRight12Regular className="mchev" />}
+            </div>
+          ))}
+          {empty}
+          {marquee}
+        </div>
+        {one && <PeekColumn key={one.path} entry={one} showHidden={!!p.showHidden} onGo={go} />}
+      </ColumnsShell>
+    );
+  }
+
+  if (p.view === "gallery") {
+    return (
+      <div ref={scrollRef} className="file-area tiles-view view-gallery" {...background}>
+        {grouped((e, i) => (
+          <div key={e.path} {...item(e, i)} className={"photo" + itemClass(e)} title={e.name}>
+            <Thumb entry={e} size={220} iconSize={72} />
+            <span className="photo-name">{e.name}</span>
+          </div>
+        ), "tiles")}
+        {empty}
+        {marquee}
+      </div>
+    );
+  }
+
   if (p.view !== "details") {
     const big = p.view === "xl" || p.view === "large" || p.view === "medium" ? TILE[p.view] : null;
     return (
       <div ref={scrollRef} className={`file-area tiles-view view-${p.view}`} {...background}>
-        {p.entries.map((e, i) => (
-          <div key={e.path} {...item(e, i)} className={(big ? "tile" : "line") + itemClass(e)} title={e.name}>
+        {grouped((e, i) => (
+          <div key={e.path} {...item(e, i)} className={(big ? "tile" : "line") + itemClass(e)} title={p.snippets?.[e.path] ? `${e.name}\n${p.snippets[e.path]}` : e.name}>
             {big ? <Thumb entry={e} size={big.box} iconSize={big.icon} /> : <FileIcon isDir={e.is_dir} ext={e.extension} size={16} path={e.path} />}
             {big ? name(e, true) : name(e)}
             {!big && <TagDots e={e} />}
           </div>
-        ))}
+        ), "tiles")}
         {empty}
         {marquee}
       </div>
@@ -301,13 +366,14 @@ export function FileView(p: Props) {
         <div />
       </div>
       <div ref={scrollRef} className="details-body" {...background}>
-        {p.entries.map((e, i) => (
-          <div key={e.path} {...item(e, i)} className={"row" + itemClass(e)} style={{ gridTemplateColumns: grid }}>
+        {grouped((e, i) => (
+          <div key={e.path} {...item(e, i)} className={"row" + itemClass(e) + (p.snippets?.[e.path] ? " with-snippet" : "")} style={{ gridTemplateColumns: grid }}>
             {cols.map((c) => cell(c.key, e))}
             {/* The empty space right of the columns starts a drag-select, like Windows. */}
             <div className="row-rest" onMouseDown={(ev) => { ev.stopPropagation(); if (ev.button === 0) startMarquee(ev); }} />
+            {p.snippets?.[e.path] && <div className="snippet" title={p.snippets[e.path]}>{hl(p.snippets[e.path])}</div>}
           </div>
-        ))}
+        ), "rows")}
         {empty}
         {marquee}
       </div>

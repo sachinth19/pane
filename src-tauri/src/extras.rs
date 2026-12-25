@@ -161,7 +161,55 @@ pub fn open_in(path: String, app: String) -> Result<(), String> {
 
 // ---------- Archives ----------
 
-const ARCHIVE_EXTS: [&str; 13] = [".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".tbz", ".tbz2", ".txz", ".zip", ".rar", ".7z", ".tar", ".cpio", ".xar"];
+const ARCHIVE_EXTS: &[&str] = &[
+    ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tar.lz4", ".tar.lzma", ".tar.z", ".tgz", ".tbz", ".tbz2", ".txz", ".tzst",
+    ".zip", ".zipx", ".rar", ".7z", ".tar", ".cpio", ".xar", ".pkg", ".jar", ".war", ".apk", ".ipa", ".cbz", ".cbr", ".cb7",
+    ".deb", ".rpm", ".cab", ".lzh", ".lha", ".iso",
+];
+
+/// A single compressed file (not a tar inside): "notes.txt.gz" -> Some("gz").
+fn single_compressed(name: &str) -> Option<&'static str> {
+    let l = name.to_lowercase();
+    if l.contains(".tar.") {
+        return None;
+    }
+    ["gz", "bz2", "xz", "zst", "lz4", "lzma", "z"].into_iter().find(|e| l.ends_with(&format!(".{e}")) && l.len() > e.len() + 1)
+}
+
+/// Decompresses one .gz/.bz2/.xz/.zst/.lz4 file next to itself, with the macOS tools.
+fn decompress_single(src: &Path, ext: &str) -> Result<PathBuf, String> {
+    let parent = src.parent().ok_or("No folder to extract into")?;
+    let name = src.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let plain = &name[..name.len() - ext.len() - 1];
+    let (stem, e) = split_name(plain, false);
+    let target = numbered_name(parent, &stem, &e);
+    let candidates: Vec<(String, Vec<&str>)> = {
+        let mut v = vec![(tool("/usr/bin/bsdcat", "bsdcat"), vec![])];
+        let t = match ext {
+            "gz" | "z" => Some(("/usr/bin/gzip", "gzip")),
+            "bz2" => Some(("/usr/bin/bzip2", "bzip2")),
+            "xz" | "lzma" => Some(("/usr/bin/xz", "xz")),
+            "zst" => Some(("/opt/homebrew/bin/zstd", "zstd")),
+            "lz4" => Some(("/opt/homebrew/bin/lz4", "lz4")),
+            _ => None,
+        };
+        if let Some((mac, fb)) = t {
+            v.push((tool(mac, fb), vec!["-dc"]));
+        }
+        v
+    };
+    let mut last = String::from("No tool to decompress it was found.");
+    for (prog, args) in candidates {
+        let file = fs::File::create(&target).map_err(err)?;
+        match Command::new(&prog).args(&args).arg(src).stdin(Stdio::null()).stdout(file).stderr(Stdio::piped()).output() {
+            Ok(o) if o.status.success() => return Ok(target),
+            Ok(o) => last = String::from_utf8_lossy(&o.stderr).trim().to_string(),
+            Err(e) => last = e.to_string(),
+        }
+    }
+    let _ = fs::remove_file(&target);
+    Err(format!("Couldn't decompress \"{name}\". {last}"))
+}
 
 fn archive_stem(name: &str) -> String {
     let lower = name.to_lowercase();
@@ -182,13 +230,26 @@ fn tool(mac: &str, fallback: &str) -> String {
 /// when the archive needs a password (or "__wrong_password__" if the one given was wrong).
 #[tauri::command]
 pub async fn extract_archive(path: String, password: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || extract_archive_now(path, password)).await.map_err(err)?
+}
+
+fn extract_archive_now(path: String, password: Option<String>) -> Result<String, String> {
     let src = PathBuf::from(&path);
     let parent = src.parent().ok_or("No folder to extract into")?.to_path_buf();
-    let name = src.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let mut name = src.file_name().unwrap_or_default().to_string_lossy().to_string();
+    if let Some(ext) = single_compressed(&name) {
+        return decompress_single(&src, ext).map(|t| t.to_string_lossy().to_string());
+    }
+    // split archives ("x.zip.001", "x.zip" + "x.z01") are joined first
+    let real = crate::archive::prepare(&src)?;
+    if crate::archive::split_parts(&src).is_some() {
+        name.truncate(name.len() - 4);
+    }
+    let encrypted_zip = crate::archive::read_zip_info(&real).encrypted;
     let tmp = parent.join(format!(".pane-extract-{}", now_nanos()));
     fs::create_dir_all(&tmp).map_err(err)?;
     let mut cmd = Command::new(tool("/usr/bin/bsdtar", "bsdtar"));
-    cmd.arg("-x").arg("-f").arg(&src).arg("-C").arg(&tmp);
+    cmd.arg("-x").arg("-f").arg(&real).arg("-C").arg(&tmp);
     if let Some(pw) = password.as_deref().filter(|p| !p.is_empty()) {
         cmd.arg("--passphrase").arg(pw);
     }
@@ -202,8 +263,11 @@ pub async fn extract_archive(path: String, password: Option<String>) -> Result<S
         }
         return Err(format!("Couldn't extract \"{name}\". {}", msg.trim()));
     }
-    // Leave out Mac resource-fork clutter that some zips carry.
+    // Leave out Mac resource-fork clutter that some zips carry, and the readable password hint.
     let _ = fs::remove_dir_all(tmp.join("__MACOSX"));
+    if encrypted_zip {
+        let _ = fs::remove_file(tmp.join(crate::archive::HINT_FILE));
+    }
     let _ = fs::remove_file(tmp.join(".DS_Store"));
     let items: Vec<PathBuf> = fs::read_dir(&tmp).map_err(err)?.flatten().map(|e| e.path()).collect();
     let target = if items.len() == 1 {
@@ -222,45 +286,103 @@ pub async fn extract_archive(path: String, password: Option<String>) -> Result<S
     Ok(target.to_string_lossy().to_string())
 }
 
-/// Compresses the items (all in one folder) into a .zip next to them, optionally with a
-/// password. Returns the new file's path.
+#[derive(Serialize)]
+pub struct Compressed {
+    path: String,
+    /// The password uses AES-256 (false: the older, weaker zip password).
+    aes: bool,
+}
+
+/// Compresses the items (all in one folder) into a .zip next to them. With a password the
+/// zip uses AES-256 when `strong` (the default), otherwise the older zip password that every
+/// unzip tool opens. A hint is saved as a readable "Password hint.txt" inside. `name` sets
+/// the zip's name (without .zip).
 #[tauri::command]
-pub async fn compress_zip(paths: Vec<String>, password: Option<String>) -> Result<String, String> {
+pub async fn compress_zip(paths: Vec<String>, password: Option<String>, hint: Option<String>, name: Option<String>, strong: Option<bool>) -> Result<Compressed, String> {
+    tauri::async_runtime::spawn_blocking(move || compress_now(paths, password, hint, name, strong.unwrap_or(true))).await.map_err(err)?
+}
+
+#[cfg(test)]
+pub(crate) fn compress_for_test(paths: Vec<String>, password: Option<String>, hint: Option<String>, name: Option<String>, strong: bool) -> Result<bool, String> {
+    compress_now(paths, password, hint, name, strong).map(|c| c.aes)
+}
+
+fn compress_now(paths: Vec<String>, password: Option<String>, hint: Option<String>, name: Option<String>, strong: bool) -> Result<Compressed, String> {
     let first = PathBuf::from(paths.first().ok_or("Nothing to compress")?);
     let parent = first.parent().ok_or("No folder")?.to_path_buf();
     if paths.iter().any(|p| Path::new(p).parent() != Some(parent.as_path())) {
         return Err("Select items from one folder to compress them together.".into());
     }
-    let stem = if paths.len() == 1 {
-        let n = first.file_name().unwrap_or_default().to_string_lossy().to_string();
-        split_name(&n, first.is_dir()).0
-    } else {
-        "Archive".to_string()
+    let stem = match name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => n.to_string(),
+        None if paths.len() == 1 => {
+            let n = first.file_name().unwrap_or_default().to_string_lossy().to_string();
+            split_name(&n, first.is_dir()).0
+        }
+        None => "Archive".to_string(),
     };
     let out_path = numbered_name(&parent, &stem, ".zip");
-    let mut cmd = Command::new(tool("/usr/bin/zip", "zip"));
-    cmd.current_dir(&parent).args(["-q", "-r", "-y", "-X"]);
-    if let Some(pw) = password.as_deref().filter(|p| !p.is_empty()) {
-        cmd.arg("-P").arg(pw);
+    let names: Vec<std::ffi::OsString> = paths.iter().map(|p| Path::new(p).file_name().unwrap_or_default().to_os_string()).collect();
+    let pw = password.as_deref().filter(|p| !p.is_empty());
+    let mut aes = false;
+    let mut done = false;
+    if let (Some(pw), true) = (pw, strong) {
+        let out = Command::new(tool("/usr/bin/bsdtar", "bsdtar"))
+            .current_dir(&parent)
+            .args(["-c", "--format", "zip", "--options", "zip:encryption=aes256", "--passphrase"])
+            .arg(pw)
+            .args(["--exclude", ".DS_Store", "--exclude", "__MACOSX", "-f"])
+            .arg(&out_path)
+            .arg("--")
+            .args(&names)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(err)?;
+        if out.status.success() {
+            aes = true;
+            done = true;
+        } else {
+            // a bsdtar without AES support: fall back to the standard zip password below
+            let _ = fs::remove_file(&out_path);
+        }
     }
-    cmd.arg(&out_path);
-    for p in &paths {
-        // "./name" so a file whose name starts with "-" is never taken as a zip option
-        cmd.arg(Path::new(".").join(Path::new(p).file_name().unwrap_or_default()));
+    if !done {
+        let mut cmd = Command::new(tool("/usr/bin/zip", "zip"));
+        cmd.current_dir(&parent).args(["-q", "-r", "-y", "-X"]);
+        if let Some(pw) = pw {
+            cmd.arg("-P").arg(pw);
+        }
+        cmd.arg(&out_path);
+        for n in &names {
+            // "./name" so a file whose name starts with "-" is never taken as a zip option
+            cmd.arg(Path::new(".").join(n));
+        }
+        cmd.args(["-x", "*.DS_Store", "__MACOSX/*"]);
+        let out = cmd.stdin(Stdio::null()).output().map_err(err)?;
+        if !out.status.success() {
+            let _ = fs::remove_file(&out_path);
+            return Err(format!("Couldn't create the zip file. {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
     }
-    cmd.args(["-x", "*.DS_Store", "__MACOSX/*"]);
-    let out = cmd.stdin(Stdio::null()).output().map_err(err)?;
-    if !out.status.success() {
-        let _ = fs::remove_file(&out_path);
-        return Err(format!("Couldn't create the zip file. {}", String::from_utf8_lossy(&out.stderr).trim()));
+    if let (Some(_), Some(h)) = (pw, hint.as_deref().map(str::trim).filter(|h| !h.is_empty())) {
+        let dir = std::env::temp_dir().join(format!("pane-hint-{}", now_nanos()));
+        fs::create_dir_all(&dir).map_err(err)?;
+        let f = dir.join(crate::archive::HINT_FILE);
+        fs::write(&f, format!("{h}\n")).map_err(err)?;
+        // stored (-0), not encrypted: anyone can read the hint, nothing else
+        let out = Command::new(tool("/usr/bin/zip", "zip")).args(["-q", "-j", "-0"]).arg(&out_path).arg(&f).stdin(Stdio::null()).output();
+        let _ = fs::remove_dir_all(&dir);
+        if !out.map(|o| o.status.success()).unwrap_or(false) {
+            return Err("The zip was made, but its password hint couldn't be added.".into());
+        }
     }
-    Ok(out_path.to_string_lossy().to_string())
+    Ok(Compressed { path: out_path.to_string_lossy().to_string(), aes })
 }
 
 // ---------- Batch rename ----------
 
 /// Renames many items at once. `pairs` are (current path, new name). Names can be swapped
-/// (a→b, b→a) because everything is moved to a temporary name first. Returns
+/// (a->b, b->a) because everything is moved to a temporary name first. Returns
 /// (old path, new path) pairs for undo.
 #[tauri::command]
 pub fn batch_rename(pairs: Vec<(String, String)>) -> Result<Vec<(String, String)>, String> {
@@ -616,5 +738,31 @@ mod tests {
         assert_eq!(groups.len(), 2);
         assert!(groups.iter().any(|g| g.len() == 2 && g.iter().all(|f| f.path.contains("dup"))));
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn extracts_single_files_and_split_archives() {
+        let dir = std::env::temp_dir().join(format!("pane-x-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("notes.txt"), "hello notes").unwrap();
+        if Command::new("gzip").arg("-k").arg(dir.join("notes.txt")).status().map(|s| s.success()).unwrap_or(false) {
+            fs::remove_file(dir.join("notes.txt")).unwrap();
+            let out = extract_archive_now(dir.join("notes.txt.gz").to_string_lossy().to_string(), None).unwrap();
+            assert!(out.ends_with("notes.txt"), "{out}");
+            assert_eq!(fs::read_to_string(&out).unwrap(), "hello notes");
+        }
+        fs::write(dir.join("src/a.txt"), "a").unwrap();
+        fs::write(dir.join("src/b.txt"), "b").unwrap();
+        let ok = Command::new(tool("/usr/bin/bsdtar", "bsdtar")).arg("-czf").arg(dir.join("pair.tar.gz")).arg("-C").arg(dir.join("src")).args(["a.txt", "b.txt"]).status();
+        if ok.map(|s| s.success()).unwrap_or(false) {
+            let bytes = fs::read(dir.join("pair.tar.gz")).unwrap();
+            fs::write(dir.join("pair.tar.gz.001"), &bytes[..10]).unwrap();
+            fs::write(dir.join("pair.tar.gz.002"), &bytes[10..]).unwrap();
+            let out = extract_archive_now(dir.join("pair.tar.gz.001").to_string_lossy().to_string(), None).unwrap();
+            assert!(out.ends_with("/pair"), "two items go into a folder named after the archive: {out}");
+            assert_eq!(fs::read_to_string(Path::new(&out).join("b.txt")).unwrap(), "b");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 }

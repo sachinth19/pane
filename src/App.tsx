@@ -5,8 +5,8 @@ import {
 import { api, cachedIcon, cachedTypeIcon, getIcon, inTauri, startSearch, FLAT_QUERY } from "./api";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";
-import type { AppInfo, ArcItem, CloudPlace, ConflictChoice, Entry, ImageOp, Location, MediaInfo, NewFileKind, Tag, Volume } from "./api";
-import type { Clipboard, SortKey, Tab, ViewMode } from "./types";
+import type { AppInfo, ArcItem, CloudPlace, ConflictChoice, Entry, ImageOp, Location, MediaInfo, NewFileKind, Rule, RuleHit, Tag, Volume } from "./api";
+import type { Clipboard, Group, SortKey, Tab, ViewMode } from "./types";
 import { useSettings, folderView, saveFolderView, loadTabs, saveTabs, addRecent, loadRecent, loadSaved, storeSaved, NO_FILTERS } from "./settings";
 import type { SavedSearch, SearchFilters, ExtraColumn } from "./settings";
 import { register as registerShortcut, unregister as unregisterShortcut } from "@tauri-apps/plugin-global-shortcut";
@@ -25,13 +25,15 @@ const FileViewer = lazy(() => import("./components/FileViewer").then((m) => ({ d
 const DiffDialog = lazy(() => import("./components/DiffDialog").then((m) => ({ default: m.DiffDialog })));
 import { ChecksumDialog } from "./components/ChecksumDialog";
 import type { ChecksumJob } from "./components/ChecksumDialog";
+import { actionFits } from "./components/ActionsEditor";
+import QuickFilter, { quickMatcher } from "./components/QuickFilter";
 import { FilterBar, passes, filtersActive } from "./components/FilterBar";
 import { TAG_COLORS } from "./components/ContextMenu";
 import { actionFor, keyLabel, setKeymap } from "./keymap";
 import type { ActionId } from "./keymap";
 import type { SendTo } from "./components/ContextMenu";
 import { useUpdater } from "./updater";
-import { baseName, parentOf, typeLabel, THIS_PC, setBootName, TAG_PREFIX, isVirtual, cleanPath, ARCH_PREFIX, archParts, archPath, isBrowsableArchive } from "./format";
+import { baseName, parentOf, typeLabel, THIS_PC, setBootName, TAG_PREFIX, RECENTS, isVirtual, cleanPath, ARCH_PREFIX, archParts, archPath, isBrowsableArchive, setArchiveAlias } from "./format";
 import { TitleBar } from "./components/TitleBar";
 import { AddressRow } from "./components/AddressRow";
 import type { AddressRowHandle } from "./components/AddressRow";
@@ -55,6 +57,12 @@ import { BatchRenameDialog } from "./components/BatchRenameDialog";
 import { ScanDialog } from "./components/ScanDialog";
 import type { ScanMode } from "./components/ScanDialog";
 import { PromptDialog } from "./components/PromptDialog";
+import { SecureZipDialog } from "./components/SecureZipDialog";
+import { DropStack } from "./components/DropStack";
+import { rememberSearch, highlightWords } from "./searchQuery";
+import { RulesDialog } from "./components/RulesDialog";
+import { record as logRecord } from "./oplog";
+import type { SecureZipAsk, SecureZipResult } from "./components/SecureZipDialog";
 import type { PromptAsk } from "./components/PromptDialog";
 import { SplitPane } from "./components/SplitPane";
 import { UninstallDialog } from "./components/UninstallDialog";
@@ -85,12 +93,21 @@ const jobLabel = (j: Job) =>
 
 // ---------- inside archives ----------
 const archCache = new Map<string, ArcItem[]>();
+/** Passwords typed for encrypted archives this session (never saved). */
+const archPw = new Map<string, string>();
 /** Each archive item's stored name, for extracting (keyed by its virtual path). */
 const archRaw = new Map<string, string>();
 async function archiveEntries(path: string): Promise<Entry[]> {
   const a = archParts(path)!;
   let items = archCache.get(a.archive);
-  if (!items) { items = await api.archiveList(a.archive); archCache.set(a.archive, items); }
+  if (!items) {
+    try { items = await api.archiveList(a.archive, archPw.get(a.archive)); }
+    catch (e) {
+      if (/^__(wrong_)?password__/.test(String(e))) throw "This archive is password-protected. Open it from its folder to type the password.";
+      throw e;
+    }
+    archCache.set(a.archive, items);
+  }
   const prefix = a.inner ? a.inner + "/" : "";
   return items
     .filter((it) => it.inner.startsWith(prefix) && !it.inner.slice(prefix.length).includes("/") && it.inner.length > prefix.length)
@@ -103,8 +120,11 @@ async function archiveEntries(path: string): Promise<Entry[]> {
         extension: !it.is_dir && dot > 0 ? name.slice(dot + 1).toLowerCase() : "", hidden: name.startsWith("."), readonly: true } as Entry;
     });
 }
+/** Runs an archive step with the archive's password; `withPw` can ask for one when it's needed. */
+type PwRunner = <T>(archive: string, run: (pw?: string) => Promise<T>) => Promise<T | null>;
+const noPrompt: PwRunner = (archive, run) => run(archPw.get(archive));
 /** Extracts archive items to a temporary folder; returns the real paths there. */
-async function extractArchiveItems(paths: string[]): Promise<string[]> {
+async function extractArchiveItems(paths: string[], withPw: PwRunner = noPrompt): Promise<string[]> {
   const byArchive = new Map<string, string[]>();
   for (const p of paths) {
     const a = archParts(p);
@@ -112,16 +132,66 @@ async function extractArchiveItems(paths: string[]): Promise<string[]> {
     byArchive.set(a.archive, [...(byArchive.get(a.archive) ?? []), archRaw.get(p) ?? a.inner]);
   }
   const out: string[] = [];
-  for (const [archive, raws] of byArchive) out.push(...await api.archiveExtract(archive, raws));
+  for (const [archive, raws] of byArchive) {
+    const got = await withPw(archive, (pw) => api.archiveExtract(archive, raws, pw));
+    if (got == null) throw "__cancelled__";
+    out.push(...got);
+  }
   return out;
 }
 
 const searchKey = (q: string, path: string, hidden: boolean, contents: boolean) => `${path}\u0000${q}\u0000${hidden}\u0000${contents}`;
 const IMAGE_EXT = new Set("jpg jpeg png heic heif tiff tif gif bmp webp".split(" "));
+/** Which Group by section an item belongs in, and where that section goes. */
+function groupOf(e: Entry, by: string, now: number, sizeOf: (e: Entry) => number, folderOf: (e: Entry) => string): { key: string; label: string; order: number } {
+  switch (by) {
+    case "date": case "month": {
+      const t = e.modified ?? 0;
+      const d = new Date(now); d.setHours(0, 0, 0, 0);
+      const day0 = d.getTime();
+      if (by === "month") {
+        const m = new Date(t);
+        return { key: `m${m.getFullYear()}-${m.getMonth()}`, label: m.toLocaleDateString(undefined, { month: "long", year: "numeric" }), order: -(m.getFullYear() * 12 + m.getMonth()) };
+      }
+      const week0 = day0 - ((d.getDay() + 6) % 7) * 86_400_000;
+      const month0 = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+      const year0 = new Date(d.getFullYear(), 0, 1).getTime();
+      const steps: [number, string][] = [[day0, "Today"], [day0 - 86_400_000, "Yesterday"], [week0, "Earlier this week"], [week0 - 7 * 86_400_000, "Last week"],
+        [month0, "Earlier this month"], [new Date(d.getFullYear(), d.getMonth() - 1, 1).getTime(), "Last month"], [year0, "Earlier this year"]];
+      const i = steps.findIndex(([from]) => t >= from);
+      return i >= 0 ? { key: steps[i][1], label: steps[i][1], order: i } : { key: "old", label: "A long time ago", order: 99 };
+    }
+    case "type": {
+      const label = typeLabel(e.is_dir, e.extension);
+      return { key: "t:" + label, label, order: e.is_dir ? -1 : 0 };
+    }
+    case "size": {
+      if (e.is_dir && e.extension !== "app") return { key: "dirs", label: "Folders", order: -1 };
+      const n = sizeOf(e);
+      const K = 1024, M = K * K, G = M * K;
+      const steps: [number, string][] = [[1, "Empty"], [16 * K, "Tiny (0 – 16 KB)"], [M, "Small (16 KB – 1 MB)"], [128 * M, "Medium (1 – 128 MB)"],
+        [G, "Large (128 MB – 1 GB)"], [4 * G, "Huge (1 – 4 GB)"], [Infinity, "Gigantic (over 4 GB)"]];
+      const i = steps.findIndex(([lim]) => n < lim);
+      return { key: steps[i][1], label: steps[i][1], order: i };
+    }
+    case "name": {
+      const c = e.name.trim().charAt(0).toUpperCase();
+      const label = /[A-Z]/.test(c) ? c : /[0-9]/.test(c) ? "0 – 9" : "Other";
+      return { key: "n:" + label, label, order: label === "0 – 9" ? -1 : label === "Other" ? 99 : c.charCodeAt(0) };
+    }
+    case "folder": {
+      const f = folderOf(e);
+      return { key: "f:" + f, label: f.split("/").pop() || f, order: 0 };
+    }
+  }
+  return { key: "", label: "", order: 0 };
+}
+/** Gallery view: pictures and videos only. */
+const GALLERY_EXT = new Set("jpg jpeg png heic heif tiff tif gif bmp webp svg psd raw dng cr2 nef arw mp4 mov m4v mkv avi webm".split(" "));
 const MEDIA_EXT = new Set("jpg jpeg png heic heif tiff tif gif bmp webp svg psd raw mp4 mov m4v mkv avi webm mp3 m4a wav aac flac aiff ogg".split(" "));
 
 /** Archives Pane can extract (with the bsdtar that comes with macOS). */
-const isArchiveName = (name: string) => /\.(zip|rar|7z|tar|tgz|tbz2?|txz|cpio|xar|tar\.(gz|bz2|xz))$/i.test(name);
+const isArchiveName = (name: string) => isBrowsableArchive(name) || /\.(gz|bz2|xz|zst|lz4|lzma|z)$/i.test(name);
 /** The drive a path is on: "/Volumes/<name>" for other drives, "/" for the Mac's own disk. */
 const volumeOf = (p: string) => /^\/Volumes\/[^/]+/.exec(p)?.[0] ?? "/";
 /** Like Finder, dragging to another drive copies; on the same drive it moves. */
@@ -198,6 +268,56 @@ export default function App() {
   const [scan, setScan] = useState<{ mode: ScanMode; root: string } | null>(null);
   const [devApps, setDevApps] = useState({ vscode: false, iterm: false });
   const [busyNote, setBusyNote] = useState<string | null>(null);
+  /** The archive being browsed is a plain .zip that Pane can add to and remove from. */
+  const [zipEditable, setZipEditable] = useState(false);
+  const [secureAsk, setSecureAsk] = useState<SecureZipAsk | null>(null);
+  /** Drop Stack: files collected from different folders (kept between launches). */
+  const [stack, setStackRaw] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("pane.dropstack") ?? "[]"); } catch { return []; } });
+  const [stackOpen, setStackOpen] = useState(() => { try { return localStorage.getItem("pane.dropstack.open") === "1"; } catch { return false; } });
+  const setStack = (f: (s: string[]) => string[]) => setStackRaw((cur) => {
+    const next = f(cur);
+    try { localStorage.setItem("pane.dropstack", JSON.stringify(next)); } catch { /* private mode */ }
+    return next;
+  });
+  /** Folder rules (kept between launches) and whether their window is open. */
+  const [rules, setRulesRaw] = useState<Rule[]>(() => { try { return JSON.parse(localStorage.getItem("pane.rules") ?? "[]"); } catch { return []; } });
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const setRules = (r: Rule[]) => { setRulesRaw(r); try { localStorage.setItem("pane.rules", JSON.stringify(r)); } catch { /* ignore */ } };
+  const rulesRef = useRef(rules);
+  rulesRef.current = rules;
+  /** Runs rules, writes what happened to the Activity log, and refreshes if this folder changed. */
+  const runRules = async (rs: Rule[]) => {
+    const live = rs.filter((r) => r.enabled);
+    if (!live.length || !inTauri) return;
+    const hits = await api.rulesRun(live).catch(() => [] as RuleHit[]);
+    for (const h of hits) logRecord({ action: `Rule "${h.rule}": ${h.what}`, items: [h.path], target: h.target ?? undefined, ok: !h.error, detail: h.error ?? undefined });
+    if (hits.length) dragApi.current.refresh();
+  };
+  const runRulesRef = useRef(runRules);
+  runRulesRef.current = runRules;
+  // every few minutes while Pane is open (and shortly after it starts)
+  useEffect(() => {
+    const tick = () => runRulesRef.current(rulesRef.current);
+    const first = window.setTimeout(tick, 15_000);
+    const every = window.setInterval(tick, 3 * 60_000);
+    return () => { window.clearTimeout(first); window.clearInterval(every); };
+  }, []);
+  /** Quick Actions from Finder's right-click menu: open, compress, extract or encrypt with Pane. */
+  const finderRef = useRef<(r: { action: string; paths: string[] }) => void>(() => {});
+  useEffect(() => {
+    if (!inTauri) return;
+    const take = () => api.takeFinderRequests().then((rs) => rs.forEach((r) => finderRef.current(r))).catch(() => {});
+    take();
+    const un = listen("finder-request", take);
+    return () => { un.then((f) => f()); };
+  }, []);
+  const showStack = (v: boolean) => { setStackOpen(v); try { localStorage.setItem("pane.dropstack.open", v ? "1" : "0"); } catch { /* ignore */ } };
+  const addToStack = (paths: string[]) => {
+    const real = paths.filter((p) => !isVirtual(p));
+    if (!real.length) { setError("Items inside an archive can't go on the Drop Stack. Copy them out first."); return; }
+    setStack((cur) => [...cur, ...real.filter((p) => !cur.includes(p))]);
+    showStack(true);
+  };
   const [uninstallApp, setUninstallApp] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
@@ -238,6 +358,8 @@ export default function App() {
   const [ctx, setCtx] = useState<ContextMenuState | null>(null);
   const [propsFor, setPropsFor] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** What a custom action printed. */
+  const [actionOut, setActionOut] = useState<{ title: string; text: string } | null>(null);
   const [favorites, setFavorites] = useState<string[]>(loadFavorites);
   const [openWithApps, setOpenWithApps] = useState<AppInfo[] | null>(null);
   const [chooseFor, setChooseFor] = useState<string[] | null>(null);
@@ -246,13 +368,20 @@ export default function App() {
   const [transferring, setTransferring] = useState(false);
   const [undoStack, setUndoStack] = useState<UndoOp[]>([]);
   const [searchResults, setSearchResults] = useState<Entry[] | null>(null);
+  /** Filter bar (Ctrl/⌘+I): null when closed. Cleared on leaving the folder. */
+  const [quick, setQuick] = useState<string | null>(null);
+  const quickTest = useMemo(() => (quick ? quickMatcher(quick) : null), [quick]);
+  /** Group by sections the user closed. */
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  /** For searches inside files: the matching line of each result. */
+  const [snippets, setSnippets] = useState<Record<string, string>>({});
   const [searchBusy, setSearchBusy] = useState(false);
   const [searchTruncated, setSearchTruncated] = useState(false);
   const [searchNonce, setSearchNonce] = useState(0);
   const pendingSelect = useRef<string | null>(null);
   const pushUndo = (op: UndoOp) => setUndoStack((s) => [...s.slice(-49), op]);
   const [ghost, setGhost] = useState<DragGhost | null>(null);
-  const drag = useRef<{ x: number; y: number; paths: string[]; active: boolean; singleOnUp: string | null } | null>(null);
+  const drag = useRef<{ x: number; y: number; paths: string[]; active: boolean; singleOnUp: string | null; prep?: Promise<string[]>; out?: boolean } | null>(null);
   const dropEl = useRef<HTMLElement | null>(null);
   /** Paths currently being dragged out of the window (so a drop back into Pane moves them). */
   const nativeOut = useRef<string[] | null>(null);
@@ -302,7 +431,8 @@ export default function App() {
   const load = useCallback(async (dir: string, selectPath?: string, rename?: boolean) => {
     const seq = ++loadSeq.current;
     try {
-      const list = dir.startsWith(TAG_PREFIX) ? await api.taggedFiles(dir.slice(TAG_PREFIX.length))
+      const list = dir === RECENTS ? await api.recentFiles()
+        : dir.startsWith(TAG_PREFIX) ? await api.taggedFiles(dir.slice(TAG_PREFIX.length))
         : dir.startsWith(ARCH_PREFIX) ? await archiveEntries(dir)
         : await api.listDir(dir);
       if (seq !== loadSeq.current) return;
@@ -360,7 +490,7 @@ export default function App() {
       viewMemo.current.set(`${prev.tab}|${prev.path}`, {
         search: l.search, filters: l.filters, filtersOpen: l.filtersOpen, selected: [...l.selected],
         scroll: lastScroll.current,
-        // Finished results are kept as they were; a search still running is simply run again.
+        // Finished results are kept as they were; a search still running is run again.
         results: q && l.searchResults && !l.searchBusy ? l.searchResults : null,
         truncated: l.searchTruncated,
         key: searchKey(q, prev.path, l.showHidden, l.filters.contents),
@@ -395,6 +525,7 @@ export default function App() {
       }
     }
     else { setSearch(""); setFlat(false); if (!filtersOpen) setFilters(NO_FILTERS); }
+    setQuick(null);
     addRecent(path);
     if (path === THIS_PC) { setEntries([]); setLoadError(null); pendingSelect.current = null; return; }
     load(path, pendingSelect.current ?? undefined);
@@ -405,7 +536,7 @@ export default function App() {
   // Search the current folder and every subfolder (like Windows Explorer), streaming results in.
   useEffect(() => {
     // Flat view (no search words): every file in this folder and its subfolders.
-    const q = search.trim() || (flat ? FLAT_QUERY : "");
+    const q = search.trim() || (flat || view === "gallery" ? FLAT_QUERY : "");
     // (a search being restored arrives on the next render; don't wipe its results meanwhile)
     if ((!q || !path || isVirtual(path)) && keepSearch.current) return;
     if (!q || !path || isVirtual(path)) { setSearchResults(null); setSearchBusy(false); setSearchTruncated(false); lastSearch.current = ""; return; }
@@ -416,22 +547,23 @@ export default function App() {
     const again = lastSearch.current === key;
     lastSearch.current = key;
     let cancel: (() => void) | null = null;
-    let alive = true;
     let fresh = true;
     const pending: Entry[] = [];
     const t = window.setTimeout(() => {
       if (!again) { setSearchResults([]); setSelected(new Set()); }
       setSearchBusy(true);
       setSearchTruncated(false);
-      if (filters.contents && q !== FLAT_QUERY) {
-        // Inside files too, with Spotlight (like Finder's search).
-        api.spotlightSearch(path, q)
-          .then((list) => { if (alive) { setSearchResults(list); setSearchTruncated(list.length >= 5000); } })
-          .catch((e) => { if (alive) { setSearchResults([]); setError(String(e)); } })
-          .finally(() => { if (alive) setSearchBusy(false); });
-        return;
+      setSnippets({});
+      // "Search inside files": the plain words become content:"..." (keywords still narrow it down)
+      let sq = q;
+      if (filters.contents && q !== FLAT_QUERY && !/(^|\s)content:/i.test(q)) {
+        const toks = q.match(/"[^"]+"|\S+/g) ?? [];
+        const isPlain = (t: string) => !/^[a-z]+:/i.test(t) && !/^[-!|/]/.test(t) && !/^(OR|AND|NOT)$/.test(t);
+        const plain = toks.filter(isPlain).join(" ").replace(/"/g, "");
+        if (plain) sq = `content:"${plain}" ${toks.filter((t) => !isPlain(t)).join(" ")}`.trim();
       }
-      cancel = startSearch(path, q, showHidden, (items, done, truncated) => {
+      cancel = startSearch(path, sq, showHidden, (items, done, truncated, snips) => {
+        if (snips && Object.keys(snips).length) setSnippets((cur) => ({ ...cur, ...snips }));
         if (again) {
           // Re-running the same search after a change: collect quietly, then swap the list in one go,
           // so it doesn't shrink and fill up again.
@@ -444,14 +576,15 @@ export default function App() {
         }
         if (done) {
           setSearchBusy(false); setSearchTruncated(truncated);
+          if (q !== FLAT_QUERY) rememberSearch(q);
           const want = restoreSel.current;
           restoreSel.current = null;
           if (want) setSelected(new Set(want));
         }
-      });
+      }, settings.searchSkipJunk);
     }, 250);
-    return () => { alive = false; window.clearTimeout(t); cancel?.(); };
-  }, [search, path, showHidden, searchNonce, filters.contents, flat]);
+    return () => { window.clearTimeout(t); cancel?.(); };
+  }, [search, path, showHidden, searchNonce, filters.contents, flat, settings.searchSkipJunk, view === "gallery"]);
 
   // Clicking into another app closes an open right-click menu, like a native menu.
   useEffect(() => {
@@ -521,11 +654,12 @@ export default function App() {
   });
 
   // ---------- visible, sorted items ----------
-  const visible = useMemo(() => {
+  const sorted = useMemo(() => {
     const source = searchResults ?? entries;
     const now = Date.now();
     const filtering = filtersActive({ ...filters, contents: false });
-    const list = source.filter((e) => (showHidden || !e.hidden) && (!filtering || passes(e, filters, now)));
+    const galleryOnly = view === "gallery";
+    const list = source.filter((e) => (showHidden || !e.hidden) && (!filtering || passes(e, filters, now)) && (!galleryOnly || (!e.is_dir && GALLERY_EXT.has(e.extension))) && (!quickTest || quickTest(e.name)));
     const folderOf = (e: Entry) => e.path.slice(0, Math.max(e.path.lastIndexOf("/"), e.path.lastIndexOf("\\")));
     const dir = sortAsc ? 1 : -1;
     const sizeOf = (e: Entry) => (e.is_dir ? dirSizes.get(e.path) ?? 0 : e.size);
@@ -542,11 +676,33 @@ export default function App() {
         default: return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }) * dir;
       }
     };
+    // Group by: sections in their own order (the gallery always goes by month, newest first)
+    const by = galleryOnly ? "month" : settings.groupBy === "folder" && !searchResults ? "none" : settings.groupBy;
+    const gOf = by === "none" ? null : (e: Entry) => groupOf(e, by, now, sizeOf, folderOf);
     // Windows keeps folders together, before files.
-    return list.sort((a, b) => (a.is_dir !== b.is_dir ? (a.is_dir ? -1 : 1) : cmp(a, b) || a.name.localeCompare(b.name)));
-  }, [entries, searchResults, showHidden, sortKey, sortAsc, sortKey === "size" ? dirSizes : null, filters,
-    sortKey === "dimensions" || sortKey === "duration" ? media : null]);
+    const byName = (a: Entry, b: Entry) => (a.is_dir !== b.is_dir ? (a.is_dir ? -1 : 1) : cmp(a, b) || a.name.localeCompare(b.name));
+    if (!gOf) return { list: list.sort(byName), groups: null as Group[] | null };
+    const keyed = list.map((e) => ({ e, g: gOf(e) }));
+    keyed.sort((a, b) => (a.g.order - b.g.order) || a.g.key.localeCompare(b.g.key, undefined, { numeric: true }) || (galleryOnly ? (b.e.modified ?? 0) - (a.e.modified ?? 0) : byName(a.e, b.e)));
+    return { list: keyed.map((k) => k.e), keyed };
+  }, [entries, searchResults, showHidden, sortKey, sortAsc, sortKey === "size" || settings.groupBy === "size" ? dirSizes : null, filters,
+    sortKey === "dimensions" || sortKey === "duration" ? media : null, settings.groupBy, view === "gallery", quickTest]);
+  // sections, with closed ones left out of the list (so keyboard moves skip them)
+  const { visible, groups } = useMemo(() => {
+    if (!("keyed" in sorted) || !sorted.keyed) return { visible: sorted.list, groups: null as Group[] | null };
+    const out: Entry[] = [];
+    const gs: Group[] = [];
+    for (const { e, g } of sorted.keyed) {
+      let cur = gs[gs.length - 1];
+      if (!cur || cur.key !== g.key) { cur = { key: g.key, label: g.label, count: 0, collapsed: collapsed.has(g.key), start: out.length, len: 0 }; gs.push(cur); }
+      cur.count++;
+      if (!cur.collapsed) { out.push(e); cur.len++; }
+    }
+    return { visible: out, groups: gs };
+  }, [sorted, collapsed]);
 
+  /** Column view needs real folders around it; search results and virtual places show as a list. */
+  const fileViewMode: ViewMode = view === "columns" && (searchResults != null || isVirtual(path)) ? "list" : view;
   const selectedEntries = visible.filter((e) => selected.has(e.path));
   const isApp = selectedEntries.length === 1 && selectedEntries[0].is_dir && selectedEntries[0].extension === "app";
   const selectedPaths = selectedEntries.map((e) => e.path);
@@ -622,14 +778,84 @@ export default function App() {
   };
 
   const inArchive = path.startsWith(ARCH_PREFIX);
+  const curArchive = archParts(path)?.archive ?? null;
+  // one .zip selected: is it password-protected? (shows Decrypt... in the right-click menu)
+  const [selEncrypted, setSelEncrypted] = useState(false);
+  const oneZip = selectedEntries.length === 1 && !inArchive && /\.zip$/i.test(selectedEntries[0].name) ? selectedEntries[0].path : null;
+  useEffect(() => {
+    setSelEncrypted(false);
+    if (!oneZip) return;
+    let on = true;
+    api.zipInfo(oneZip).then((i) => on && setSelEncrypted(i.encrypted)).catch(() => {});
+    return () => { on = false; };
+  }, [oneZip]);
+  useEffect(() => {
+    setZipEditable(false);
+    if (!curArchive) return;
+    let on = true;
+    api.zipInfo(curArchive)
+      .then((i) => on && setZipEditable(i.zip && !i.encrypted && !/\.(\d{3}|z\d\d)$/i.test(curArchive) && !curArchive.includes("/Caches/Pane/")))
+      .catch(() => {});
+    return () => { on = false; };
+  }, [curArchive]);
+  /** Runs an archive step, asking for the password (with its hint) when the archive needs one. */
+  const withPw: PwRunner = async (archive, run) => {
+    let pw = archPw.get(archive);
+    let wrong = false;
+    for (;;) {
+      try {
+        const r = await run(pw);
+        if (pw) archPw.set(archive, pw);
+        return r;
+      } catch (e) {
+        const msg = String(e);
+        if (!/^__(wrong_)?password__/.test(msg)) throw e;
+        if (pw) { archPw.delete(archive); wrong = true; }
+        setBusyNote(null);
+        const info = await api.zipInfo(archive).catch(() => null);
+        const next = await ask({
+          title: "Password needed",
+          message: wrong || msg.startsWith("__wrong") ? <>That password didn't work for <b>{baseName(archive)}</b>. Try again:</> : <><b>{baseName(archive)}</b> is protected with a password.</>,
+          note: info?.hint ? `Hint: ${info.hint}` : undefined,
+          okLabel: "OK",
+          password: true,
+        });
+        if (next == null) return null;
+        pw = next;
+      }
+    }
+  };
+  /** Opens an archive like a folder, asking for its password first if its list of contents is locked. */
+  const browseArchive = (file: string, newTab = false) => guard(async () => {
+    if (!archCache.has(file)) {
+      setBusyNote(`Opening ${baseName(file)}…`);
+      try {
+        const items = await withPw(file, (pw) => api.archiveList(file, pw));
+        if (items == null) return;
+        archCache.set(file, items);
+      } finally { setBusyNote(null); }
+    }
+    if (newTab) openTab(archPath(file)); else navigate(archPath(file), false);
+  });
   const openEntry = (e: Entry) => {
     if (e.is_dir && e.extension !== "app") navigate(e.path, false);
-    // Zip, 7z, RAR, tar, ISO…: open like a folder, as Windows does with zip files.
-    else if (!e.is_dir && isBrowsableArchive(e.name) && !e.path.startsWith(ARCH_PREFIX)) navigate(archPath(e.path), false);
+    // Zip, 7z, RAR, tar, ISO...: open like a folder, as Windows does with zip files.
+    else if (!e.is_dir && isBrowsableArchive(e.name) && !e.path.startsWith(ARCH_PREFIX)) browseArchive(e.path);
     else if (e.path.startsWith(ARCH_PREFIX)) {
       const a = archParts(e.path)!;
-      guard(async () => api.open(await api.archiveOpen(a.archive, archRaw.get(e.path) ?? a.inner)));
+      guard(async () => {
+        const real = await withPw(a.archive, (pw) => api.archiveOpen(a.archive, archRaw.get(e.path) ?? a.inner, pw));
+        if (real == null) return;
+        // an archive inside an archive opens like a folder too
+        if (isBrowsableArchive(e.name)) { setArchiveAlias(real, e.path); browseArchive(real); }
+        else await api.open(real);
+      });
     }
+    // no extension: look at the contents, in case it's an archive with its name cut short
+    else if (!e.is_dir && !e.extension) guard(async () => {
+      const kind = await api.sniffArchive(e.path).catch(() => null);
+      if (kind && !/^(gz|bz2|xz|zst)$/.test(kind)) browseArchive(e.path); else await api.open(e.path);
+    });
     else guard(() => api.open(e.path));
   };
   /** Quick Look, also for items inside an archive (they're extracted for the preview). */
@@ -637,11 +863,13 @@ export default function App() {
     if (!paths.length) return;
     const real = await Promise.all(paths.map(async (p) => {
       const a = archParts(p);
-      return a ? api.archiveOpen(a.archive, archRaw.get(p) ?? a.inner) : p;
+      return a ? (await withPw(a.archive, (pw) => api.archiveOpen(a.archive, archRaw.get(p) ?? a.inner, pw))) ?? "" : p;
     }));
-    await api.quickLook(real);
+    if (real.some(Boolean)) await api.quickLook(real.filter(Boolean));
   };
-  const readOnlyNote = () => setError("Items inside an archive can't be changed here. Copy or drag them out first, or use Extract all.");
+  const readOnlyNote = () => setError(zipEditable
+    ? "Items inside a zip can't be renamed or cut here. Copy them out, or use Extract all."
+    : "Items inside this archive can't be changed. Copy or drag them out, or use Extract all. (Pane can add and remove items in .zip files that aren't password-protected.)");
   const openSelected = () => {
     if (selectedEntries.length === 1) openEntry(selectedEntries[0]);
     else selectedEntries.filter((e) => !e.is_dir).forEach(openEntry);
@@ -700,11 +928,32 @@ export default function App() {
       setRefreshTick((t) => t + 1);
       return;
     }
+    if (dest === "::stack") { addToStack(paths); return; }
+    // Into a zip: add (replacing items with the same name); a move then puts the originals in the Trash.
+    const into = archParts(dest);
+    if (into) {
+      if (!zipEditable || into.archive !== curArchive) { readOnlyNote(); return; }
+      if (paths.some((p) => archParts(p)?.archive === into.archive)) return;
+      let sources = paths;
+      if (paths.some((p) => p.startsWith(ARCH_PREFIX))) {
+        try { sources = await extractArchiveItems(paths, withPw); } catch (e) { if (String(e) !== "__cancelled__") setError(String(e)); return; }
+        move = false;
+      }
+      setBusyNote(`Adding to ${baseName(archPath(into.archive))}…`);
+      try {
+        await api.archiveAdd(into.archive, into.inner, sources);
+        if (move) await api.trash(sources);
+      } catch (e) { setError(String(e)); }
+      finally { setBusyNote(null); }
+      archCache.delete(into.archive);
+      await refresh();
+      return;
+    }
     if (isVirtual(dest)) return;
     if (paths.some((p) => p.startsWith(ARCH_PREFIX))) {
       setBusyNote("Extracting…");
       let temps: string[] = [];
-      try { temps = await extractArchiveItems(paths); } catch (e) { setBusyNote(null); setError(String(e)); return; }
+      try { temps = await extractArchiveItems(paths, withPw); } catch (e) { setBusyNote(null); if (String(e) !== "__cancelled__") setError(String(e)); return; }
       setBusyNote(null);
       return transfer(temps, dest, true);
     }
@@ -723,12 +972,25 @@ export default function App() {
   };
   const dropInto = transfer;
   const paste = async () => {
-    if (!clipboard || path === THIS_PC) return;
+    if (!clipboard || path === THIS_PC || path === RECENTS || path.startsWith(TAG_PREFIX)) return;
     const { mode, paths } = clipboard;
     if (mode === "cut") setClipboard(null);
     await transfer(paths, path, mode === "cut");
   };
-  const del = () => inArchive ? readOnlyNote() : selectedPaths.length && guard(async () => {
+  const deleteFromZip = () => guard(async () => {
+    const a = archParts(path);
+    if (!a || !selectedPaths.length) return;
+    const n = selectedPaths.length;
+    const ok = await confirm("Delete from zip", `Remove ${n === 1 ? `"${baseName(selectedPaths[0])}"` : `${n} items`} from ${baseName(archPath(a.archive))}? This can't be undone.`, "Delete");
+    if (!ok) return;
+    setBusyNote("Removing…");
+    try { await api.archiveDelete(a.archive, selectedPaths.map((p) => archParts(p)!.inner)); }
+    finally { setBusyNote(null); }
+    archCache.delete(a.archive);
+    setSelected(new Set());
+    await refresh();
+  });
+  const del = () => inArchive ? (zipEditable ? deleteFromZip() : readOnlyNote()) : selectedPaths.length && guard(async () => {
     // Deleting one app: offer to remove the files it left behind too (Options can turn this off).
     if (settings.uninstallOnDelete && isApp) { setUninstallApp(selectedPaths[0]); return; }
     await api.trash(selectedPaths);
@@ -760,11 +1022,11 @@ export default function App() {
       await refresh(np);
     });
   };
-  const newFolder = () => path !== THIS_PC && guard(async () => {
+  const newFolder = () => path !== THIS_PC && path !== RECENTS && !path.startsWith(TAG_PREFIX) && guard(async () => {
     setSearch(""); const p = await api.createFolder(path); pushUndo({ kind: "create", path: p, folder: true }); await load(path, p, true);
   });
-  /** New ▸ Word document, Excel worksheet, text file… named like Windows, ready to rename. */
-  const newKind = (kind: NewFileKind) => path !== THIS_PC && guard(async () => {
+  /** New ▸ Word document, Excel worksheet, text file... named like Windows, ready to rename. */
+  const newKind = (kind: NewFileKind) => path !== THIS_PC && path !== RECENTS && !path.startsWith(TAG_PREFIX) && guard(async () => {
     setSearch(""); const p = await api.createNewFile(path, kind); pushUndo({ kind: "create", path: p, folder: false }); await load(path, p, true);
   });
   const newFile = () => newKind("txt");
@@ -779,56 +1041,70 @@ export default function App() {
   const ask = (a: Omit<PromptAsk, "resolve">) => new Promise<string | null>((resolve) => setPromptAsk({ ...a, resolve }));
   const confirm = (title: string, message: string, okLabel: string) =>
     new Promise<boolean>((resolve) => setConfirmAsk({ title, message, okLabel, resolve }));
-  const extractSelected = async () => {
-    const e = selectedEntries[0];
-    if (!e) return;
-    let password: string | undefined;
-    for (;;) {
-      setBusyNote(`Extracting ${e.name}…`);
-      try {
-        const out = await api.extract(e.path, password);
-        setBusyNote(null);
-        await refresh(out);
-        return;
-      } catch (err) {
-        setBusyNote(null);
-        const msg = String(err);
-        if (msg !== "__password__" && msg !== "__wrong_password__") { setError(msg); return; }
-        const pw = await ask({
-          title: "Password needed",
-          message: msg === "__wrong_password__" ? <>That password didn't work for <b>{e.name}</b>. Try again:</> : <><b>{e.name}</b> is protected with a password.</>,
-          okLabel: "Extract",
-          password: true,
-        });
-        if (pw == null) return;
-        password = pw;
-      }
+  const extractSelected = () => { if (selectedEntries[0]) extractPath(selectedEntries[0].path); };
+  const extractPath = async (file: string) => {
+    const e = { path: file, name: baseName(file) };
+    try {
+      const out = await withPw(e.path, (pw) => { setBusyNote(`Extracting ${e.name}…`); return api.extract(e.path, pw); });
+      setBusyNote(null);
+      if (out) await refresh(out);
+    } catch (err) {
+      setBusyNote(null);
+      setError(String(err));
     }
   };
-  const compressSelected = async () => {
-    const items = selectedPaths;
+  const askSecure = (a: Omit<SecureZipAsk, "resolve">) => new Promise<SecureZipResult | null>((resolve) => setSecureAsk({ ...a, resolve }));
+  const packLabel = (items: string[]) => items.length === 1 ? `"${baseName(items[0])}"` : `${items.length} items`;
+  const zipName = (items: string[]) => items.length === 1 ? baseName(items[0]).replace(/\.[^.]+$/, "") || baseName(items[0]) : "Archive";
+  const compressSelected = () => compressPaths(selectedPaths);
+  const compressPaths = async (items: string[]) => {
     if (!items.length) return;
-    const pw = await ask({
-      title: "Compress to ZIP file",
-      message: <>Make a .zip of {items.length === 1 ? <b>{baseName(items[0])}</b> : `${items.length} items`}. Add a password if you like:</>,
-      note: "Leave it empty for no password. Zip passwords use the standard zip protection, which Mac and Windows can open but which isn't strong; don't rely on it for very sensitive files.",
-      okLabel: "Compress",
-      password: true,
-      allowEmpty: true,
-      confirm: true,
-    });
-    if (pw == null) return;
+    if (inArchive) return readOnlyNote();
+    const r = await askSecure({ mode: "compress", label: packLabel(items), name: zipName(items) });
+    if (!r) return;
     setBusyNote("Compressing…");
     try {
-      const out = await api.compressZip(items, pw || undefined);
+      const out = await api.compressZip(items, { password: r.password || undefined, hint: r.hint || undefined, name: r.name, strong: r.strong });
       setBusyNote(null);
-      pushUndo({ kind: "create", path: out, folder: false });
-      await refresh(out);
+      pushUndo({ kind: "create", path: out.path, folder: false });
+      await refresh(out.path);
+      if (r.password && r.strong && !out.aes) setError("This Mac's zip tool couldn't use AES-256, so the zip uses the standard zip password instead.");
     } catch (e) {
       setBusyNote(null);
       setError(String(e));
     }
   };
+  /** Encrypto-style: a password-protected AES-256 zip, with an optional readable hint. */
+  const encryptSelected = () => encryptPaths(selectedPaths);
+  const encryptPaths = async (items: string[]) => {
+    if (!items.length) return;
+    if (inArchive) return readOnlyNote();
+    const r = await askSecure({ mode: "encrypt", label: packLabel(items), name: `${zipName(items)} (Encrypted)` });
+    if (!r) return;
+    setBusyNote("Encrypting…");
+    try {
+      const out = await api.compressZip(items, { password: r.password, hint: r.hint || undefined, name: r.name, strong: true });
+      if (!out.aes) {
+        await api.trash([out.path]).catch(() => {});
+        throw "This Mac's zip tool can't make AES-256 files, so nothing was encrypted.";
+      }
+      if (r.trashOriginals) await api.trash(items);
+      setBusyNote(null);
+      pushUndo({ kind: "create", path: out.path, folder: false });
+      await refresh(out.path);
+    } catch (e) {
+      setBusyNote(null);
+      setError(String(e));
+    }
+  };
+  /** Checks an archive for damage without extracting it. */
+  const testArchive = (file: string) => guard(async () => {
+    setBusyNote(`Checking ${baseName(file)}…`);
+    try {
+      const n = await withPw(file, (pw) => api.archiveTest(file, pw));
+      if (n != null) setError(`No problems found in ${baseName(file)} (${n.toLocaleString()} file${n === 1 ? "" : "s"} checked).`);
+    } finally { setBusyNote(null); }
+  });
   const isArchive = selectedEntries.length === 1 && !selectedEntries[0].is_dir && isArchiveName(selectedEntries[0].name);
 
   // ---------- drives: remove .DS_Store and "._" files ----------
@@ -873,7 +1149,7 @@ export default function App() {
     const place = (kind: string) => locations.find((l) => l.kind === kind)?.path;
     if (where === "zip") {
       setBusyNote("Compressing…");
-      try { const out = await api.compressZip(items); pushUndo({ kind: "create", path: out, folder: false }); await refresh(out); }
+      try { const out = await api.compressZip(items); pushUndo({ kind: "create", path: out.path, folder: false }); await refresh(out.path); }
       catch (e) { setError(String(e)); }
       setBusyNote(null);
     } else if (where === "desktop-alias") {
@@ -1127,7 +1403,7 @@ export default function App() {
   };
 
   // ---------- drag and drop ----------
-  const searching = searchResults != null || path.startsWith(TAG_PREFIX);
+  const searching = searchResults != null || path.startsWith(TAG_PREFIX) || path === RECENTS;
   const dragApi = useRef({ dropInto, addFavorite, refresh, entries: visible, path, searching });
   dragApi.current = { dropInto, addFavorite, refresh, entries: visible, path, searching };
 
@@ -1163,9 +1439,26 @@ export default function App() {
 
   /** Hands the dragged files to macOS so they can be dropped into Finder, Mail, a browser and so on. */
   const dragOut = (paths: string[], move: boolean) => {
-    // Items inside an archive aren't real files yet: they can be dropped inside Pane (folders,
-    // sidebar), where they're extracted, but not straight into other apps.
-    if (paths.some((p) => p.startsWith(ARCH_PREFIX))) return;
+    // Items inside an archive: hand over the copies extracted when the drag began (if the mouse is
+    // still held by then), so they can be dropped in Finder, Mail and other apps.
+    if (paths.some((p) => p.startsWith(ARCH_PREFIX))) {
+      const d = drag.current;
+      if (!d || d.out) return;
+      d.out = true;
+      const first = findEntry(paths[0]);
+      (d.prep ?? extractArchiveItems(paths)).then((temps) => {
+        if (drag.current !== d || !temps.length || !first) return;
+        drag.current = null;
+        highlight(null);
+        setGhost(null);
+        nativeOut.current = temps;
+        return api.startDragOut(temps, dragImage(first, temps.length), false);
+      }).catch((err) => {
+        const m = String(err);
+        setError(/^__(wrong_)?password__/.test(m) ? "Open one of the files first to type the archive's password, then drag again." : m);
+      });
+      return;
+    }
     const first = findEntry(paths[0]);
     drag.current = null;
     ghostIconAsked.current = false;
@@ -1184,6 +1477,9 @@ export default function App() {
       if (!d.active) {
         if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
         d.active = true;
+        // items inside an archive are extracted as soon as a drag starts, so they're ready
+        // to hand to Finder or other apps if the pointer leaves the window
+        if (d.paths.some((p) => p.startsWith(ARCH_PREFIX))) { d.prep = extractArchiveItems(d.paths); d.prep.catch(() => {}); }
       }
       // Leaving the window hands the files to macOS, so they can be dropped in Finder, Mail and other apps.
       if (inTauri && (e.clientX < 0 || e.clientY < 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight)) {
@@ -1281,7 +1577,7 @@ export default function App() {
         highlight(null);
         if (!t.dest && !t.fav && dragApi.current.searching) return; // empty space in search results
         const dest = t.dest ?? dragApi.current.path;
-        if (dest === THIS_PC) return;
+        if (dest === THIS_PC || dest === RECENTS) return;
         if (t.fav) { pl.paths.forEach((p) => dragApi.current.addFavorite(p)); return; }
         if (pl.paths.every((p) => parentOf(p) === dest)) return;
         // Our own files dragged out and back in move on the same drive; files from other apps are copied.
@@ -1351,7 +1647,9 @@ export default function App() {
     checksums: files.length > 0 && files.length === selectedEntries.length,
     verify: !!oneFile && /^(md5|sha1|sha256|sha512)$/.test(oneFile.extension),
     split: !!oneFile && oneFile.size > 1024 * 1024,
-    join: !!oneFile && /\.001$/.test(oneFile.name),
+    join: !!oneFile && /\.001$/.test(oneFile.name) && !isBrowsableArchive(oneFile.name),
+    test: !!oneFile && !inArchive && isArchiveName(oneFile.name) && !/\.(gz|bz2|xz|zst|lz4|lzma|z)$/i.test(oneFile.name.replace(/\.tar\.[a-z0-9]+$/i, ".tar")),
+    browse: !!oneFile && !inArchive && !isBrowsableArchive(oneFile.name),
   };
   const runTool = async (tool: keyof typeof tools) => {
     const f = oneFile ?? selectedEntries.find((x) => !x.is_dir);
@@ -1363,6 +1661,8 @@ export default function App() {
         else setViewerJob({ path: f.path, mode: "view" });
         return;
       case "edit": if (f) setViewerJob({ path: f.path, mode: "edit" }); return;
+      case "test": if (f) testArchive(f.path); return;
+      case "browse": if (f) browseArchive(f.path); return;
       case "compare": if (selectedEntries.length === 2) setDiffPair([selectedEntries[0].path, selectedEntries[1].path]); return;
       case "checksums": setChecksumJob({ kind: "make", paths: files.map((x) => x.path) }); return;
       case "verify": if (f) setChecksumJob({ kind: "verify", path: f.path }); return;
@@ -1399,6 +1699,21 @@ export default function App() {
     const i = tabs.findIndex((t) => t.id === activeId);
     if (i >= 0 && tabs.length > 1) setActiveId(tabs[(i + step + tabs.length) % tabs.length].id);
   };
+  async function runAction(id: string) {
+    const a = settings.actions.find((x) => x.id === id);
+    if (!a) return;
+    const paths = selectedPaths.slice();
+    const dir = searchResults != null || isVirtual(path) ? parentOf(paths[0] ?? home) ?? home : path;
+    setBusyNote(`${a.name || "Action"}…`);
+    try {
+      const r = await api.runAction(a.command, dir, paths);
+      if (!r.ok) setActionOut({ title: `${a.name || "The action"} didn't work`, text: r.output.trim() || "The command failed and printed nothing." });
+      else if (a.output) setActionOut({ title: a.name || "Output", text: r.output.trim() || "(Nothing was printed.)" });
+      void refresh();
+    } catch (e) { setError(String(e)); }
+    finally { setBusyNote(null); }
+  }
+
   const actions: Record<ActionId, () => void> = {
     palette: () => setPaletteOpen(true),
     connect: () => setConnectOpen(true),
@@ -1432,6 +1747,7 @@ export default function App() {
     view: () => runTool("view"),
     edit: () => runTool("edit"),
     flatView: () => setFlat((v) => !v),
+    filterBar: () => setQuick((q) => (q == null ? "" : q)),
     nextTab: () => switchTab(1),
     prevTab: () => switchTab(-1),
   };
@@ -1455,12 +1771,13 @@ export default function App() {
     const items = Array.from(document.querySelectorAll<HTMLElement>(".file-area [data-path]"));
     const across = items.length ? items.filter((x) => x.offsetTop === items[0].offsetTop).length : 1;
     const down = items.length ? items.filter((x) => x.offsetLeft === items[0].offsetLeft).length : 1;
-    const isGrid = view === "xl" || view === "large" || view === "medium" || view === "small";
+    const isGrid = view === "xl" || view === "large" || view === "medium" || view === "small" || view === "gallery";
+    const columns = fileViewMode === "columns";
     const perRow = isGrid ? Math.max(1, across) : 1;
     const sideStep = view === "list" ? Math.max(1, down) : 1;
     let handled = true;
 
-    // Shortcuts the person can change (Options → Keyboard shortcuts).
+    // Shortcuts the user can change (Options > Keyboard shortcuts).
     const action = actionFor(e);
     if (action) {
       if (action === "copy" || action === "cut" || action === "paste") clipHandledAt.current = Date.now();
@@ -1469,6 +1786,11 @@ export default function App() {
     // Fixed keys: moving around the list, like Windows.
     else if (e.key === "ArrowDown") moveFocus((focusIdx ?? -1) + perRow, e.shiftKey);
     else if (e.key === "ArrowUp") moveFocus((focusIdx ?? perRow) - perRow, e.shiftKey);
+    else if (columns && e.key === "ArrowRight") {
+      const f = focusIdx != null ? visible[focusIdx] : undefined;
+      if (f?.is_dir && f.extension !== "app") navigate(f.path, false);
+    }
+    else if (columns && e.key === "ArrowLeft") { const up = parentOf(path); if (up && up !== path) { pendingSelect.current = path; navigate(up, false); } }
     else if (e.key === "ArrowRight" && view !== "details") moveFocus((focusIdx ?? -1) + sideStep, e.shiftKey);
     else if (e.key === "ArrowLeft" && view !== "details") moveFocus((focusIdx ?? sideStep) - sideStep, e.shiftKey);
     else if (e.key === "Home") moveFocus(0, e.shiftKey);
@@ -1515,6 +1837,26 @@ export default function App() {
 
   // ---------- ⌘K: commands and places ----------
   const realFolder = !!path && !isVirtual(path) && !atTrash;
+  finderRef.current = async (r) => {
+    const paths = r.paths;
+    if (!paths.length) return;
+    const parent = parentOf(paths[0]);
+    if (r.action === "open") {
+      for (const p of paths) {
+        const info = await api.itemInfo(p).catch(() => null);
+        if (info?.is_dir && !info.is_package) openTab(p); else openLocationInNewTab(p);
+      }
+      return;
+    }
+    if (parent && parent !== path) navigate(parent, false);
+    if (r.action === "compress") await compressPaths(paths);
+    else if (r.action === "encrypt") await encryptPaths(paths);
+    else if (r.action === "extract") {
+      const archives = paths.filter((p) => isArchiveName(baseName(p)));
+      if (!archives.length) setError("Those items aren't archives Pane can extract.");
+      for (const a of archives) await extractPath(a);
+    }
+  };
   const paletteActions: PaletteAction[] = [
     { id: "newfolder", label: "New folder", shortcut: keyLabel("newFolder"), run: () => newFolder() },
     { id: "newdocx", label: "New Word document", keywords: "microsoft docx", run: () => newKind("docx") },
@@ -1530,10 +1872,13 @@ export default function App() {
     { id: "flat", label: flat ? "Turn off flat view" : "Show files from subfolders (flat view)", keywords: "branch all recursive", shortcut: keyLabel("flatView"), run: () => setFlat((v) => !v) },
     { id: "hidden", label: showHidden ? "Hide hidden items" : "Show hidden items", keywords: "dotfiles", run: () => setShowHidden((v) => !v) },
     { id: "details", label: "Details pane", keywords: "preview info", run: toggleDetails },
+    { id: "dropstack", label: "Drop Stack", keywords: "shelf collect gather basket", run: () => showStack(!stackOpen) },
+    { id: "dropstack-add", label: "Add selection to Drop Stack", keywords: "shelf collect", run: () => selectedPaths.length && addToStack(selectedPaths) },
     { id: "connect", label: "Connect to server…", keywords: "smb sftp network nas ftp", shortcut: keyLabel("connect"), run: () => setConnectOpen(true) },
     { id: "organise", label: "Organise this folder…", keywords: "tidy sort downloads clean", run: () => realFolder && setOrganiseOpen(true) },
     { id: "dupes", label: "Find duplicate files…", keywords: "same copies", run: () => realFolder && setScan({ mode: "duplicates", root: path }) },
     { id: "space", label: "What's taking up space…", keywords: "disk usage size big map", run: () => realFolder && setScan({ mode: "biggest", root: path }) },
+    { id: "rules", label: "Folder rules", keywords: "hazel automate tidy organize organise downloads", run: () => setRulesOpen(true) },
     { id: "log", label: "Activity log", keywords: "history operations undo errors", shortcut: keyLabel("activityLog"), run: () => setLogOpen(true) },
     { id: "orphans", label: "Leftovers of deleted apps…", keywords: "clean uninstall junk", run: () => setOrphansOpen(true) },
     { id: "trash", label: "Open Trash", keywords: "bin deleted", run: () => trashPath && navigate(trashPath, false) },
@@ -1609,6 +1954,11 @@ export default function App() {
           canCreate={realFolder}
           onUndo={undo}
           onToggleDetails={toggleDetails}
+          stackOpen={stackOpen}
+          groupBy={settings.groupBy}
+          onGroupBy={(g) => { setSettings({ groupBy: g }); setCollapsed(new Set()); }}
+          searching={searchResults != null}
+          onToggleStack={() => showStack(!stackOpen)}
           onNewKind={newKind}
           split={settings.split}
           onToggleSplit={toggleSplit}
@@ -1626,6 +1976,7 @@ export default function App() {
           onOrganise={() => setOrganiseOpen(true)}
           onOrphans={() => setOrphansOpen(true)}
           onActivityLog={() => setLogOpen(true)}
+          onRules={() => setRulesOpen(true)}
           flat={flat}
           onToggleFlat={() => setFlat((v) => !v)}
           onConnect={() => setConnectOpen(true)}
@@ -1683,12 +2034,16 @@ export default function App() {
           const a = archParts(path)!;
           return (
             <div className="trash-bar">
-              <span>Inside <b>{baseName(archPath(a.archive))}</b> · read-only. Open, preview, copy or drag items out.</span>
+              <span>Inside <b>{baseName(archPath(a.archive))}</b> · {zipEditable
+                ? "drop or paste files here to add them; Delete removes items from the zip."
+                : "read-only. Open, preview, copy or drag items out."}</span>
               <span className="cmd-spacer" />
-              <button className="cmd" onClick={() => guard(async () => {
+              <button className="cmd" onClick={() => testArchive(a.archive)}>Test</button>
+              {/* an archive opened from inside another one lives in Pane's cache: copy items out instead */}
+              {!a.archive.includes("/Caches/Pane/") && <button className="cmd" onClick={() => guard(async () => {
                 setBusyNote("Extracting…");
-                try { const out = await api.extract(a.archive); navigate(out, false); } finally { setBusyNote(null); }
-              })}>Extract all</button>
+                try { const out = await withPw(a.archive, (pw) => api.extract(a.archive, pw)); if (out) navigate(out, false); } finally { setBusyNote(null); }
+              })}>Extract all</button>}
             </div>
           );
         })()}
@@ -1704,19 +2059,27 @@ export default function App() {
             <button className="cmd" onClick={emptyTrash} disabled={!visible.length}>Empty Trash</button>
           </div>
         )}
+        {quick != null && (
+          <QuickFilter value={quick} onChange={setQuick} onClose={() => setQuick(null)}
+            shown={visible.length} total={(searchResults ?? entries).filter((e) => showHidden || !e.hidden).length} />
+        )}
         <FileView
           entries={visible}
           currentPath={path}
-          searchRoot={searchResults != null ? path : path.startsWith(TAG_PREFIX) ? home : null}
+          home={home}
+          showHidden={showHidden}
+          onGo={(dir, select) => { if (select) pendingSelect.current = select; navigate(dir, false); }}
+          searchRoot={searchResults != null ? path : path.startsWith(TAG_PREFIX) || path === RECENTS ? home : null}
           extraCols={settings.columns}
           media={media}
-          view={view}
+          view={fileViewMode}
           selected={selected}
           cutPaths={new Set(clipboard?.mode === "cut" ? clipboard.paths : [])}
           renaming={renaming}
           sortKey={sortKey}
           sortAsc={sortAsc}
           emptyText={atTrash && loadError ? "macOS keeps the Trash private. To see it here, give Pane Full Disk Access (or Terminal, while testing from Terminal) in System Settings → Privacy & Security → Full Disk Access."
+            : path === RECENTS && !loadError && !visible.length ? "Files you open will show up here."
             : path.startsWith(TAG_PREFIX) && !loadError && !visible.length ? "Nothing has this tag yet. Right-click files and choose Tags."
             : atTrash && !loadError ? "The Trash is empty."
             : loadError ? `Can't open this folder. ${loadError}`
@@ -1737,6 +2100,10 @@ export default function App() {
           onRenameCommit={commitRename}
           onRenameCancel={() => setRenaming(null)}
           dirSizes={dirSizes}
+          groups={groups}
+          onToggleGroup={(k) => setCollapsed((c) => { const n = new Set(c); if (n.has(k)) n.delete(k); else n.add(k); return n; })}
+          highlight={searchResults != null && search.trim() ? highlightWords(search) : undefined}
+          snippets={snippets}
         />
         </div>
         )}
@@ -1754,6 +2121,20 @@ export default function App() {
           />
         )}
         {detailsOpen && !atPC && <DetailsPane selected={selectedEntries} folderPath={path} folderCount={visible.length} dirSizes={dirSizes} />}
+        {stackOpen && (
+          <DropStack
+            items={stack}
+            target={realFolder ? path : null}
+            targetName={baseName(path)}
+            onCopyHere={() => { if (realFolder) transfer(stack, path, false); }}
+            onMoveHere={() => { if (realFolder) { const moving = stack; setStack(() => []); transfer(moving, path, true); } }}
+            onRemove={(ps) => setStack((cur) => cur.filter((p) => !ps.includes(p)))}
+            onClear={() => setStack(() => [])}
+            onClose={() => showStack(false)}
+            onReveal={(p) => openLocationInNewTab(p)}
+            onStartDrag={startDragFromSplit}
+          />
+        )}
       </div>
       {settings.terminal && (
         <TerminalPanel
@@ -1825,6 +2206,10 @@ export default function App() {
         onUninstall={() => setUninstallApp(selectedPaths[0])}
         onExtract={extractSelected}
         onCompress={compressSelected}
+        onEncrypt={encryptSelected}
+        onAddToStack={() => addToStack(selectedPaths)}
+        canDecrypt={selEncrypted}
+        onDecrypt={extractSelected}
         inTrash={atTrash}
         onPutBack={putBack}
         onEmptyTrash={emptyTrash}
@@ -1843,6 +2228,8 @@ export default function App() {
         realFolder={realFolder}
         tools={tools}
         onTool={(t) => { void runTool(t); }}
+        actions={settings.actions.filter((a) => actionFits(a, selectedEntries))}
+        onAction={(id) => { void runAction(id); }}
       />
       {viewerJob && <Suspense fallback={null}><FileViewer job={viewerJob} onClose={() => setViewerJob(null)} onSaved={() => { void refresh(); }} confirm={confirm} /></Suspense>}
       {diffPair && <Suspense fallback={null}><DiffDialog pair={diffPair} onClose={() => setDiffPair(null)} /></Suspense>}
@@ -1895,6 +2282,9 @@ export default function App() {
         onDone={async (summary) => { setUninstallApp(null); setSelected(new Set()); await refresh(); setRefreshTick((t) => t + 1); setError(summary); }}
       />
       <PromptDialog ask={promptAsk} onClose={() => setPromptAsk(null)} />
+      <SecureZipDialog ask={secureAsk} onClose={() => setSecureAsk(null)} />
+      <RulesDialog open={rulesOpen} rules={rules} onChange={setRules} currentFolder={realFolder ? path : null} home={home}
+        onRunNow={(rs) => runRules(rs)} onClose={() => setRulesOpen(false)} />
       <BatchRenameDialog items={renameItems} onClose={() => setRenameItems(null)} onApply={applyBatchRename} />
       <ScanDialog
         scan={scan}
@@ -1921,6 +2311,18 @@ export default function App() {
           {ghost.label && <div className="drag-label">{ghost.label}</div>}
         </div>
       )}
+      <Dialog open={!!actionOut} onOpenChange={(_, d) => { if (!d.open) setActionOut(null); }}>
+        <DialogSurface style={{ maxWidth: 640 }}>
+          <DialogBody>
+            <DialogTitle>{actionOut?.title}</DialogTitle>
+            <DialogContent><pre className="action-out">{actionOut?.text}</pre></DialogContent>
+            <DialogActions>
+              <Button onClick={() => { void navigator.clipboard?.writeText(actionOut?.text ?? ""); }}>Copy</Button>
+              <Button appearance="primary" onClick={() => setActionOut(null)}>Close</Button>
+            </DialogActions>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
       <OpenWithDialog
         files={chooseFor}
         suggested={chooseFor?.[0] ? appsCache.current.get(chooseFor[0]) ?? [] : []}

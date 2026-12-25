@@ -79,7 +79,7 @@ fn bring_forward(pid: i32) {
 
 // ---------- Send to ----------
 
-/// Makes a Finder alias of each item on the Desktop, like Windows' "Send to → Desktop
+/// Makes a Finder alias of each item on the Desktop, like Windows' "Send to > Desktop
 /// (create shortcut)". Falls back to a symbolic link if Finder can't be asked.
 #[tauri::command]
 pub fn alias_on_desktop(paths: Vec<String>) -> Result<(), String> {
@@ -331,7 +331,7 @@ pub async fn pdf_combine(paths: Vec<String>) -> Result<String, String> {
     .map_err(err)?
 }
 
-/// Saves each page of a PDF as its own file ("Report - page 1.pdf", …). Returns the new files.
+/// Saves each page of a PDF as its own file ("Report - page 1.pdf", ...). Returns the new files.
 #[tauri::command]
 pub async fn pdf_split(path: String) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -745,7 +745,7 @@ pub struct CloudPlace {
     kind: &'static str,
 }
 
-/// "GoogleDrive-me@gmail.com" → ("Google Drive (me@gmail.com)", "gdrive"); "OneDrive-Personal" →
+/// "GoogleDrive-me@gmail.com" -> ("Google Drive (me@gmail.com)", "gdrive"); "OneDrive-Personal" ->
 /// ("OneDrive", "onedrive"). Cloud apps on macOS keep their folders in ~/Library/CloudStorage.
 fn cloud_name(folder: &str) -> (String, &'static str) {
     let (provider, account) = match folder.split_once('-') {

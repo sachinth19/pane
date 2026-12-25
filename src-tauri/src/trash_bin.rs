@@ -132,7 +132,7 @@ fn origins() -> HashMap<String, String> {
 #[derive(Serialize)]
 pub struct TrashInfo {
     path: String,
-    /// Item name in the Trash → where it came from.
+    /// Item name in the Trash -> where it came from.
     origins: HashMap<String, String>,
 }
 

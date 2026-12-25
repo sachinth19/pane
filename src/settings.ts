@@ -1,8 +1,27 @@
-// Pane's options, remembered between launches (Options window: ⋯ → Options).
+import type { GroupBy } from "./types";
+// Pane's options, remembered between launches (Options window: ⋯ > Options).
 import { useState } from "react";
 import type { ViewMode } from "./types";
 
+/** A shell command on the right-click menu (Options > Custom actions). */
+export interface CustomAction {
+  id: string;
+  name: string;
+  command: string;
+  appliesTo: "files" | "folders" | "both";
+  /** Comma-separated; empty means any. */
+  extensions: string;
+  /** Show what the command printed, even when it worked. */
+  output: boolean;
+}
+
 export interface Settings {
+  /** Right-click > Actions. */
+  actions: CustomAction[];
+  /** Group by (View > Sort > Group by). */
+  groupBy: GroupBy;
+  /** Searches skip node_modules, .git, caches and similar folders. */
+  searchSkipJunk: boolean;
   /** Open the same tabs as last time. */
   reopenTabs: boolean;
   /** Deleting an app opens the Uninstall window, to remove its leftover files too. */
@@ -24,7 +43,7 @@ export interface Settings {
   glassBlur: "frosted" | "clear";
   /** Shortcut that brings Pane to the front from any app, e.g. "Alt+E"; empty for none. */
   globalShortcut: string;
-  /** Keys the person changed (Options → Keyboard shortcuts); missing actions use the defaults. */
+  /** Keys the user changed (Options > Keyboard shortcuts); missing actions use the defaults. */
   shortcuts: import("./keymap").Overrides;
   /** Total/Double Commander function keys: F3 view, F4 edit, F5 copy, F6 move, F7 new folder, F8 delete. */
   commanderKeys: boolean;
@@ -41,7 +60,7 @@ export interface Settings {
 export type ExtraColumn = "created" | "tags" | "dimensions" | "duration";
 
 const KEY = "pane.settings";
-const DEFAULTS: Settings = { reopenTabs: true, uninstallOnDelete: true, folderSizes: true, viewPerFolder: false, defaultView: "large", split: false, theme: "black", glass: false, glassAlpha: 0.6, glassBlur: "frosted",
+const DEFAULTS: Settings = { actions: [], groupBy: "none", searchSkipJunk: true, reopenTabs: true, uninstallOnDelete: true, folderSizes: true, viewPerFolder: false, defaultView: "large", split: false, theme: "black", glass: false, glassAlpha: 0.6, glassBlur: "frosted",
   globalShortcut: "Alt+E", shortcuts: {}, commanderKeys: false, keepRunning: true, columns: ["tags"], terminal: false, terminalHeight: 240, terminalFollow: true };
 
 /** Settings as saved; also used by the window frame for the theme before the app starts. */
@@ -51,6 +70,11 @@ export const SETTINGS_EVENT = "pane-settings";
 function load(): Settings {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    // 1.1 switched everyone to the Black theme once (glass can still be turned on in Options).
+    if (saved.lookVersion !== 2) {
+      Object.assign(saved, { theme: "black", glass: false, lookVersion: 2 });
+      try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch { /* storage unavailable */ }
+    }
     // Earlier versions stored only the view.
     const oldView = localStorage.getItem("pane.view") as ViewMode | null;
     return { ...DEFAULTS, ...(oldView ? { defaultView: oldView } : {}), ...saved };

@@ -1,3 +1,4 @@
+import ActionsEditor from "./ActionsEditor";
 import { useEffect, useRef, useState } from "react";
 import {
   Dialog, DialogSurface, DialogBody, DialogTitle, DialogContent, DialogActions, Button, Checkbox, Select, Label, Slider,
@@ -27,6 +28,7 @@ export function OptionsDialog(p: Props) {
   const [ds, setDs] = useState<{ network: boolean; usb: boolean } | null>(null);
   const [dsChanged, setDsChanged] = useState(false);
   const [atLogin, setAtLogin] = useState(false);
+  const [finderMenu, setFinderMenu] = useState(false);
   const [keysOpen, setKeysOpen] = useState(false);
   const keysBtn = useRef<HTMLButtonElement>(null);
   // Back in Options, keyboard focus returns to the button (so Escape still closes Options).
@@ -38,6 +40,7 @@ export function OptionsDialog(p: Props) {
     if (inTauri) getVersion().then(setVersion).catch(() => {});
     api.dsStoreSettings().then(setDs).catch(() => setDs(null));
     if (inTauri) loginEnabled().then(setAtLogin).catch(() => {});
+    api.finderActionsInstalled().then(setFinderMenu).catch(() => {});
   }, [p.open]);
 
   const setDsStore = async (next: { network: boolean; usb: boolean }) => {
@@ -111,9 +114,17 @@ export function OptionsDialog(p: Props) {
               try { if (on) await enableLogin(); else await disableLogin(); setAtLogin(on); }
               catch (e) { p.onError(`Couldn't change that. ${String(e)}`); }
             }} label="Open Pane in the background when you log in" />
+            <Checkbox checked={finderMenu} onChange={async (_, d) => {
+              const on = !!d.checked;
+              try { await api.setFinderActions(on); setFinderMenu(on); }
+              catch (e) { p.onError(`Couldn't change Finder's menu. ${String(e)}`); }
+            }} label="Add Pane to Finder's right-click menu (Quick Actions: Open, Compress, Extract and Encrypt with Pane)" />
+            {finderMenu && <small className="muted options-note">In Finder, right-click any file or folder and look under Quick Actions. If they don't show yet, open System Settings → Keyboard → Keyboard Shortcuts → Services and switch them on.</small>}
 
             <h3>General</h3>
             <Checkbox checked={s.reopenTabs} onChange={(_, d) => p.onChange({ reopenTabs: !!d.checked })} label="Reopen my tabs when Pane starts" />
+            <Checkbox checked={s.searchSkipJunk} onChange={(_, d) => p.onChange({ searchSkipJunk: !!d.checked })}
+              label="Search skips node_modules, .git, caches and build folders" />
             <Checkbox checked={s.folderSizes} onChange={(_, d) => p.onChange({ folderSizes: !!d.checked })} label="Show folder sizes in Details view" />
             <Checkbox checked={s.uninstallOnDelete} onChange={(_, d) => p.onChange({ uninstallOnDelete: !!d.checked })}
               label="When I delete an app, also find the files it left behind" />
@@ -133,6 +144,10 @@ export function OptionsDialog(p: Props) {
               <Button size="small" onClick={p.onCheckUpdates}>Check for updates now</Button>
               {version && <span className="muted">You have Pane {version}</span>}
             </div>
+
+            <h3>Custom actions</h3>
+            <p className="options-note">Your own commands, under <b>Actions</b> when you right-click files or folders.</p>
+            <ActionsEditor actions={s.actions} onChange={(actions) => p.onChange({ actions })} />
 
             <h3>USB and network drives</h3>
             <p className="options-note">

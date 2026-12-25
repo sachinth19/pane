@@ -4,7 +4,7 @@ import { Menu, MenuPopover, MenuList, MenuItem, MenuDivider } from "@fluentui/re
 import type { PositioningVirtualElement } from "@fluentui/react-components";
 import {
   Cloud20Regular, Cloud20Filled,
-  ChevronDown12Regular, ChevronRight12Regular, Laptop20Regular, Star20Regular, Open20Regular,
+  ChevronDown12Regular, ChevronRight12Regular, Laptop20Regular, Star20Regular, History20Regular, Open20Regular,
   TabAdd20Regular, StarAdd20Regular, StarDismiss20Regular, ArrowUp20Regular, ArrowDown20Regular,
   ArrowEject20Regular, Broom20Regular,
   Delete20Regular, Search20Regular, Globe20Regular, Circle12Filled, Dismiss16Regular,
@@ -14,7 +14,7 @@ import type { SavedSearch } from "../settings";
 import { api } from "../api";
 import type { CloudPlace, Location, Volume } from "../api";
 import { LocationIcon, FavoriteStar, DriveIcon } from "../fileIcons";
-import { baseName, sizeDrive, THIS_PC } from "../format";
+import { baseName, sizeDrive, RECENTS, THIS_PC } from "../format";
 
 interface Props {
   locations: Location[];
@@ -34,7 +34,7 @@ interface Props {
   /** "::tag:Red" style paths for the tag lists. */
   onOpenTag: (name: string) => void;
   savedSearches: SavedSearch[];
-  /** iCloud Drive, Google Drive, Dropbox, OneDrive… found on this Mac. */
+  /** iCloud Drive, Google Drive, Dropbox, OneDrive... found on this Mac. */
   cloud: CloudPlace[];
   onOpenSaved: (s: SavedSearch) => void;
   onRemoveSaved: (id: string) => void;
@@ -126,11 +126,11 @@ export function Sidebar(p: Props) {
     <button
       key={key}
       className={"nav-item" + (path === p.current ? " selected" : "")}
-      data-drop={path}
+      data-drop={path.startsWith("::") ? undefined : path}
       style={{ paddingLeft: 8 + depth * 14 }}
       onClick={() => p.onNavigate(path)}
       onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); p.onOpenInNewTab(path); } }}
-      onContextMenu={(e) => { e.preventDefault(); setCtx({ x: e.clientX, y: e.clientY, path, favorite, volume }); }}
+      onContextMenu={(e) => { e.preventDefault(); if (!path.startsWith("::")) setCtx({ x: e.clientX, y: e.clientY, path, favorite, volume }); }}
       title={volume && volume.total > 0 ? `${path}\n${sizeDrive(volume.free)} free of ${sizeDrive(volume.total)}` : path}
     >
       <span
@@ -188,6 +188,7 @@ export function Sidebar(p: Props) {
     <nav className="sidebar">
       {group(quickOpen, () => setQuickOpen(!quickOpen), <Star20Regular style={{ color: "#E8B33C" }} />, "Quick access")}
       {quickOpen && quick.map((l) => node(l.kind + l.path, l.path, l.name, <LocationIcon kind={l.kind} />, 0))}
+      {quickOpen && item("recents", RECENTS, "Recents", <History20Regular style={{ color: "#8A8886" }} />, false, undefined, 0)}
 
       <div className="nav-sep" />
 

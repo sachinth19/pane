@@ -2618,7 +2618,7 @@ dependencies = [
 
 [[package]]
 name = "pane"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -2634,6 +2634,7 @@ dependencies = [
  "open",
  "plist",
  "portable-pty",
+ "regex",
  "serde",
  "serde_json",
  "sha1",

@@ -39,7 +39,7 @@ import type { Entry } from "../api";
 const LANGS = { bash, c, cpp, csharp, css, diff, dockerfile, go, ini, java, javascript, json, julia, kotlin, latex, lua, makefile, markdown, matlab, perl, php, plaintext, python, r, ruby, rust, scss, sql, stata, swift, typescript, xml, yaml };
 Object.entries(LANGS).forEach(([name, lang]) => hljs.registerLanguage(name, lang));
 
-/** File extension → highlight.js language. Anything listed here gets a text preview. */
+/** File extension -> highlight.js language. Anything listed here gets a text preview. */
 const BY_EXT: Record<string, string> = {
   txt: "plaintext", log: "plaintext", csv: "plaintext", tsv: "plaintext", text: "plaintext", rtf: "plaintext",
   md: "markdown", markdown: "markdown", json: "json", geojson: "json", ipynb: "json",

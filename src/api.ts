@@ -1,8 +1,12 @@
 // Thin wrapper over the Rust commands. When opened in a normal browser
 // (npm run dev without Tauri) it falls back to fake data so you can work on the UI.
 import { logged } from "./oplog";
+import { previewMatch } from "./searchQuery";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+
+/** A file Spotlight saw you open lately (This PC > Recent files). */
+export interface RecentFile { path: string; name: string; extension: string; used: number }
 
 export interface Entry {
   name: string;
@@ -65,6 +69,25 @@ export interface Volume {
   is_boot: boolean;
 }
 
+/** Folder rules (Hazel-style). */
+export type RuleCond =
+  | { type: "ext"; values: string[] }
+  | { type: "name_contains"; text: string }
+  | { type: "kind"; kind: "image" | "video" | "audio" | "document" | "archive" | "installer" | "folder" }
+  | { type: "older_than"; days: number; created: boolean }
+  | { type: "larger_than"; mb: number }
+  | { type: "smaller_than"; mb: number };
+export type RuleAction =
+  | { type: "move"; to: string }
+  | { type: "copy"; to: string }
+  | { type: "trash" }
+  | { type: "tag"; tag: Tag }
+  | { type: "date_prefix" };
+export interface Rule { id: string; name: string; enabled: boolean; folder: string; match_all: boolean; conditions: RuleCond[]; action: RuleAction }
+export interface RuleHit { rule: string; path: string; what: string; target: string | null; error: string | null }
+
+/** A zip's details: can it be changed, is it encrypted, and its readable password hint. */
+export interface ZipInfo { zip: boolean; encrypted: boolean; hint: string | null }
 export interface ArcItem { inner: string; raw: string; is_dir: boolean; size: number; modified: number }
 
 export interface VerifyRow {
@@ -110,9 +133,24 @@ export const api = {
   writeText: (path: string, text: string, expectedModified: number | null) => call<number>("write_text", { path, text, expectedModified }),
   readBytes: (path: string, offset: number, len: number) => call<{ data: string; size: number }>("read_bytes", { path, offset, len }),
   filesIdentical: (a: string, b: string) => call<boolean>("files_identical", { a, b }),
-  archiveList: (path: string) => call<ArcItem[]>("archive_list", { path }),
-  archiveExtract: (archive: string, raws: string[]) => call<string[]>("archive_extract", { archive, raws }),
-  archiveOpen: (archive: string, raw: string) => call<string>("archive_open", { archive, raw }),
+  archiveList: (path: string, password?: string) => call<ArcItem[]>("archive_list", { path, password: password ?? null }),
+  archiveExtract: (archive: string, raws: string[], password?: string) => call<string[]>("archive_extract", { archive, raws, password: password ?? null }),
+  archiveOpen: (archive: string, raw: string, password?: string) => call<string>("archive_open", { archive, raw, password: password ?? null }),
+  /** Checks every item; resolves to the number of files checked. */
+  recentFiles: (limit?: number) => call<Entry[]>("recent_files", { limit: limit ?? null }),
+  runAction: (command: string, dir: string, paths: string[]) =>
+    call<{ ok: boolean; output: string }>("run_custom_action", { command, dir, paths }),
+  archiveTest: (path: string, password?: string) => call<number>("archive_test", { path, password: password ?? null }),
+  zipInfo: (path: string) => call<ZipInfo>("zip_info", { path }),
+  takeFinderRequests: () => call<{ action: "open" | "compress" | "extract" | "encrypt"; paths: string[] }[]>("take_finder_requests"),
+  finderActionsInstalled: () => call<boolean>("finder_actions_installed"),
+  setFinderActions: (on: boolean) => call<void>("set_finder_actions", { on }),
+  rulePreview: (rule: Rule) => call<RuleHit[]>("rule_preview", { rule }),
+  rulesRun: (rules: Rule[]) => call<RuleHit[]>("rules_run", { rules }),
+  /** The archive type by the file's contents, or null. */
+  sniffArchive: (path: string) => call<string | null>("sniff_archive", { path }),
+  archiveAdd: (archive: string, inner: string, sources: string[]) => call<void>("archive_add", { archive, inner, sources }),
+  archiveDelete: (archive: string, inners: string[]) => call<void>("archive_delete", { archive, inners }),
   checksums: (path: string, algos: string[]) => call<Record<string, string>>("checksums", { path, algos }),
   verifyChecksums: (path: string) => call<VerifyRow[]>("verify_checksums", { path }),
   saveChecksums: (paths: string[], algo: string) => call<string>("save_checksums", { paths, algo }),
@@ -151,7 +189,8 @@ export const api = {
   devApps: () => call<{ vscode: boolean; iterm: boolean }>("dev_apps"),
   openIn: (path: string, app: "terminal" | "iterm" | "vscode" | "editor") => call<void>("open_in", { path, app }),
   extract: (path: string, password?: string) => call<string>("extract_archive", { path, password: password ?? null }),
-  compressZip: (paths: string[], password?: string) => call<string>("compress_zip", { paths, password: password ?? null }),
+  compressZip: (paths: string[], opts: { password?: string; hint?: string; name?: string; strong?: boolean } = {}) =>
+    call<{ path: string; aes: boolean }>("compress_zip", { paths, password: opts.password ?? null, hint: opts.hint ?? null, name: opts.name ?? null, strong: opts.strong ?? true }),
   /** (current path, new name) pairs; returns (old path, new path) pairs. */
   batchRename: (pairs: [string, string][]) => call<[string, string][]>("batch_rename", { pairs }),
   findDuplicates: (root: string, id: number) => call<FileInfo[][]>("find_duplicates", { root, id }),
@@ -281,7 +320,7 @@ export interface TransferProgress {
 
 // ---------- Search in this folder and all subfolders ----------
 
-type SearchCallback = (items: Entry[], done: boolean, truncated: boolean) => void;
+type SearchCallback = (items: Entry[], done: boolean, truncated: boolean, snippets?: Record<string, string>) => void;
 const searchHandlers = new Map<number, SearchCallback>();
 let searchSeq = 0;
 let searchListening: Promise<void> | null = null;
@@ -290,19 +329,17 @@ let searchListening: Promise<void> | null = null;
 /** Search for this to list every file in a folder and its subfolders (flat view). */
 export const FLAT_QUERY = "::flat::";
 
-export function startSearch(root: string, query: string, showHidden: boolean, onItems: SearchCallback): () => void {
+export function startSearch(root: string, query: string, showHidden: boolean, onItems: SearchCallback, skipJunk = true): () => void {
   const id = ++searchSeq;
   searchHandlers.set(id, onItems);
   if (!inTauri) {
     // browser preview: search the sample files
     setTimeout(() => {
-      const q = query.trim().toLowerCase();
-      const re = /[*?]/.test(q) ? new RegExp("^" + q.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$") : null;
+      const q = query.trim();
       const out: Entry[] = [];
       const walk = (dir: string) => (mockFs[dir] ?? []).forEach((e) => {
         if (!showHidden && e.hidden) return;
-        const n = e.name.toLowerCase();
-        if (q === FLAT_QUERY ? !e.is_dir : re ? re.test(n) : n.includes(q)) out.push(e);
+        if (q === FLAT_QUERY ? !e.is_dir : previewMatch(e, q)) out.push(e);
         if (e.is_dir) walk(e.path);
       });
       walk(root);
@@ -310,14 +347,14 @@ export function startSearch(root: string, query: string, showHidden: boolean, on
     }, 50);
   } else {
     if (!searchListening) {
-      searchListening = listen<{ id: number; items: Entry[]; done: boolean; truncated: boolean }>("search-results", (e) => {
+      searchListening = listen<{ id: number; items: Entry[]; done: boolean; truncated: boolean; snippets?: Record<string, string> }>("search-results", (e) => {
         const h = searchHandlers.get(e.payload.id);
-        if (h) h(e.payload.items, e.payload.done, e.payload.truncated);
+        if (h) h(e.payload.items, e.payload.done, e.payload.truncated, e.payload.snippets);
         if (e.payload.done) searchHandlers.delete(e.payload.id);
       }).then(() => {});
     }
     // wait until the listener is ready, so a quick search can't finish unheard
-    searchListening.then(() => invoke("search_start", { root, query, showHidden, id }))
+    searchListening.then(() => invoke("search_start", { root, query, showHidden, id, skipJunk }))
       .catch(() => searchHandlers.get(id)?.([], true, false));
   }
   return () => {
@@ -659,6 +696,29 @@ async function mock(cmd: string, a: Record<string, any> = {}): Promise<unknown> 
     ];
     case "archive_extract": return ((a.raws as string[]) ?? []).map((r) => "/tmp/pane-extract/" + r);
     case "archive_open": return "/tmp/pane-open/" + String(a.raw);
+    case "archive_test": return 4;
+    case "recent_files": return [...(mockFs[HOME + "/Documents"] ?? []).filter((e) => !e.is_dir), ...(mockFs[HOME + "/Downloads"] ?? []).filter((e) => !e.is_dir)].slice(0, 9);
+    case "run_custom_action": return { ok: true, output: `ran: ${a.command}\n${(a.paths as string[]).join("\n")}` };
+    case "rule_preview": {
+      const r = a.rule as { folder: string; name: string; action: { type: string; to?: string } };
+      const files = (mockFs[r.folder] ?? []).filter((e) => !e.is_dir).slice(0, 3);
+      return files.map((e) => ({ rule: r.name, path: e.path, what: r.action.type === "move" ? `Move to ${String(r.action.to).split("/").pop()}` : r.action.type, target: r.action.to ? `${r.action.to}/${e.name}` : null, error: null }));
+    }
+    case "rules_run": return [];
+    case "take_finder_requests": return [];
+    case "finder_actions_installed": return false;
+    case "set_finder_actions": return;
+    case "zip_info": return { zip: /\.zip$/i.test(String(a.path)), encrypted: /encrypted|locked/i.test(String(a.path)), hint: /encrypted|locked/i.test(String(a.path)) ? "Our first dog's name" : null };
+    case "sniff_archive": return null;
+    case "archive_add": case "archive_delete": return;
+    case "compress_zip": {
+      const first = String((a.paths as string[])[0]);
+      const dir = parentOf(first);
+      const name = (a.name as string | null) ?? (a.paths as string[]).length === 1 ? (a.name as string | null) ?? first.split("/").pop()!.replace(/\.[^.]+$/, "") : "Archive";
+      const path = `${dir}/${name}.zip`;
+      (mockFs[dir] ??= []).push({ name: `${name}.zip`, path, is_dir: false, size: 1_200_000, modified: now, created: now, extension: "zip", hidden: false, readonly: false });
+      return { path, aes: !!a.password };
+    }
     case "read_for_edit": {
       const name = String(a.path ?? "");
       if (/\.(jpg|png|pdf|zip|dmg|mp4|mov|heic)$/i.test(name)) throw "__binary__ This isn't a text file.";

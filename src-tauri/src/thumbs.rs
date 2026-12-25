@@ -38,7 +38,7 @@ fn cache_dir() -> Option<PathBuf> {
     Some(d)
 }
 
-/// Same file, same version, same size → same cache name.
+/// Same file, same version, same size -> same cache name.
 fn cache_key(path: &Path, size: u32) -> Option<String> {
     use std::hash::{Hash, Hasher};
     let meta = fs::metadata(path).ok()?;
@@ -176,7 +176,7 @@ pub struct PeekFile {
 pub struct Peek {
     /// Previews of pictures and videos inside, newest first.
     thumbs: Vec<String>,
-    /// Other files inside (PDFs, Word documents…), shown with their type's icon; fills up to two in all.
+    /// Other files inside (PDFs, Word documents...), shown with their type's icon; fills up to two in all.
     files: Vec<PeekFile>,
     /// Whether the folder has anything in it (only subfolders: paper sheets).
     items: bool,

@@ -82,7 +82,7 @@ type Card = { kind: "pic"; src: string } | { kind: "file"; path: string; ext: st
 
 export function PeekFolder({ peek, size }: { peek?: Peek; size: number }) {
   const id = useId().replace(/:/g, "");
-  // Pictures and videos peek out as previews; other files (PDF, Word…) as their type's icon.
+  // Pictures and videos peek out as previews; other files (PDF, Word...) as their type's icon.
   const cards: Card[] = [
     ...(peek?.thumbs ?? []).map((src) => ({ kind: "pic" as const, src })),
     ...(peek?.files ?? []).map((f) => ({ kind: "file" as const, ...f })),

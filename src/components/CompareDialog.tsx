@@ -57,7 +57,7 @@ export function CompareDialog({ pair, onClose, onCopy, onTrash }: Props) {
   const [mode, setMode] = useState<SyncMode>("both");
   const [removeExtras, setRemoveExtras] = useState(true);
   const [syncOff, setSyncOff] = useState<Set<string>>(new Set());
-  // For conflicts in "both ways": which side the person picked.
+  // For conflicts in "both ways": which side the user picked.
   const [choice, setChoice] = useState<Record<string, Act>>({});
 
   useEffect(() => {

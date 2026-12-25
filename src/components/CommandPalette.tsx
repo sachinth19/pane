@@ -39,7 +39,7 @@ function score(text: string, q: string): number {
   return s;
 }
 
-/** ⌘K: type part of a folder or command name and press Enter. A path (/… or ~/…) goes straight there. */
+/** ⌘K: type part of a folder or command name and press Enter. A path (/... or ~/...) goes straight there. */
 export function CommandPalette({ open, onClose, actions, places, home, onGo }: Props) {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);

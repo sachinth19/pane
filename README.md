@@ -8,8 +8,8 @@
 
 **A file manager for macOS that looks and works like Windows 11 File Explorer.**
 
-If you've moved from Windows to a Mac and miss Explorer — Enter to open, F2 to rename,
-Ctrl+X / Ctrl+V to move files, Backspace to go back, a real address bar — Pane is for you.
+Moved from Windows to a Mac and miss Explorer? Enter to open, F2 to rename, Ctrl+X / Ctrl+V
+to move files, Backspace to go back, a real address bar. Pane gives you all of that back.
 
 ![Pane in light, dark and glass themes: Details pane with tags, the disk usage map, the right-click menu with Send to, and Go to anything](docs/screenshot.jpg)
 
@@ -42,7 +42,7 @@ xattr -cr /Applications/Pane.app
 ### Allowing access to your folders
 
 The first time you open Desktop, Documents, Downloads or an external drive, macOS asks
-whether Pane may access it — click **Allow**. To allow everything at once, add Pane under
+whether Pane may access it. Click **Allow**. To allow everything at once, add Pane under
 **System Settings → Privacy & Security → Full Disk Access**.
 
 ## Features
@@ -148,7 +148,7 @@ npm run tauri dev      # run with live reload
 TAURI_SIGNING_PRIVATE_KEY=~/.tauri/pane.key npm run tauri build    # Pane.app and a .dmg in src-tauri/target/release/bundle/
 ```
 
-`npm run dev` opens just the interface in a browser at http://localhost:1420 with sample files — handy for design work, no Rust needed.
+`npm run dev` opens just the interface in a browser at http://localhost:1420 with sample files. Good for UI work, and you don't need Rust for it.
 
 ### Project layout
 

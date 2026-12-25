@@ -35,7 +35,7 @@ export function ShortcutsDialog({ open, overrides, commander, onSave, onClose }:
       if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) { setRecording(null); return; }
       const combos = comboOf(e);
       if (!combos.length) return; // only a modifier so far
-      const combo = combos[combos.length - 1]; // prefer "Mod+…" so Ctrl and ⌘ both work
+      const combo = combos[combos.length - 1]; // prefer "Mod+..." so Ctrl and ⌘ both work
       const lower = combo.toLowerCase();
       // Taken by another action: it moves here.
       const taken = ACTIONS.filter((a) => a.id !== recording && (keys[a.id] ?? []).some((k) => k.toLowerCase() === lower));

@@ -21,6 +21,11 @@ mod edit;
 mod archive;
 mod watch;
 mod props;
+mod rules;
+mod finder;
+mod actions;
+mod recent;
+mod query;
 mod trash_bin;
 mod tools;
 mod terminal;
@@ -315,7 +320,7 @@ fn modified_ms(p: &Path) -> u64 {
 }
 
 /// Mac "packages" look like folders but are single items (apps, Photos libraries, Pages
-/// documents…). They're replaced as a whole, never combined.
+/// documents...). They're replaced as a whole, never combined.
 fn is_package(p: &Path) -> bool {
     const PKG: [&str; 16] = ["app", "bundle", "framework", "plugin", "kext", "pkg", "mpkg", "photoslibrary", "musiclibrary",
         "pages", "numbers", "key", "rtfd", "xcodeproj", "xcworkspace", "playground"];
@@ -752,7 +757,7 @@ async fn find_conflicts(paths: Vec<String>, dest: String) -> Vec<Conflict> {
         let name = src.file_name().unwrap_or_default();
         let target = dest_path.join(name);
         let (Ok(sm), Ok(dm)) = (fs::metadata(&src), fs::metadata(&target)) else { continue };
-        // Packages (apps…) count as single items, with their total size.
+        // Packages (apps...) count as single items, with their total size.
         let size = |p: &Path, m: &fs::Metadata| -> u64 {
             if !m.is_dir() {
                 m.len()
@@ -1011,6 +1016,40 @@ struct SearchBatch {
     done: bool,
     truncated: bool,
     scanned_folders: u64,
+    /// For searches inside files: the matching line of each file, by path.
+    snippets: HashMap<String, String>,
+}
+
+/// Folders searches skip unless asked (they're huge and rarely what anyone is looking for).
+const JUNK: &[&str] = &["node_modules", ".git", ".hg", ".svn", "__pycache__", ".venv", "venv", ".cache", ".npm", ".gradle", ".Trash", "DerivedData", ".pnpm-store", ".yarn"];
+
+fn is_junk(dir: &Path) -> bool {
+    let name = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    JUNK.contains(&name.as_str())
+        || (name == "Caches" && dir.parent().and_then(|p| p.file_name()).is_some_and(|p| p == "Library"))
+}
+
+/// The first line of a text file containing `needle` (any case), shortened around it.
+pub(crate) fn line_with(path: &Path, needle: &str) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    if bytes.iter().take(4096).any(|b| *b == 0) {
+        return None; // not text
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let n = needle.to_lowercase();
+    let line = text.lines().find(|l| l.to_lowercase().contains(&n))?.trim();
+    let chars: Vec<char> = line.chars().collect();
+    if chars.len() <= 140 {
+        return Some(line.to_string());
+    }
+    let at = line.to_lowercase().find(&n).map(|b| line[..b.min(line.len())].chars().count()).unwrap_or(0);
+    let start = at.saturating_sub(50);
+    let end = (start + 140).min(chars.len());
+    Some(format!("{}{}{}", if start > 0 { "…" } else { "" }, chars[start..end].iter().collect::<String>(), if end < chars.len() { "…" } else { "" }))
 }
 
 /// Folders macOS shows as a single file: don't search inside them.
@@ -1022,6 +1061,7 @@ const MAX_RESULTS: usize = 10_000;
 
 /// Case-insensitive match. "*" and "?" work as wildcards (like "*.dta");
 /// otherwise any name containing the text matches (".dta", "report").
+#[cfg(test)]
 fn name_matches(name: &str, query: &str) -> bool {
     let name = name.to_lowercase();
     if !query.contains('*') && !query.contains('?') {
@@ -1055,18 +1095,54 @@ fn name_matches(name: &str, query: &str) -> bool {
     glob(&p, &n)
 }
 
-fn run_search<R: Runtime>(app: &AppHandle<R>, current: &std::sync::atomic::AtomicU64, id: u64, root: &Path, query: &str, show_hidden: bool) {
-    let query = query.trim().to_lowercase();
+fn run_search<R: Runtime>(app: &AppHandle<R>, current: &std::sync::atomic::AtomicU64, id: u64, root: &Path, query: &str, show_hidden: bool, skip_junk: bool) {
+    let send = |items: Vec<Entry>, done: bool, truncated: bool, scanned: u64, snippets: HashMap<String, String>| {
+        let _ = app.emit("search-results", SearchBatch { id, items, done, truncated, scanned_folders: scanned, snippets });
+    };
     // Flat view: every file in the folder and its subfolders (folders themselves aren't listed).
-    let flat = query == "::flat::";
+    let flat = query.trim() == "::flat::";
+    let q = query::parse(query);
+    if !flat && q.is_empty() {
+        send(Vec::new(), true, false, 0, HashMap::new());
+        return;
+    }
+
+    // Inside files: Spotlight finds them, then the rest of the search narrows them down.
+    if let (false, Some(text)) = (flat, q.content()) {
+        let out = std::process::Command::new("/usr/bin/mdfind").arg("-onlyin").arg(root).arg(&text).output();
+        let mut items = Vec::new();
+        let mut snippets = HashMap::new();
+        if let Ok(o) = out {
+            for line in String::from_utf8_lossy(&o.stdout).lines().take(5000) {
+                if current.load(Ordering::Relaxed) != id {
+                    return;
+                }
+                let p = Path::new(line);
+                let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                if (!show_hidden && is_hidden(&name)) || (skip_junk && p.ancestors().any(is_junk)) {
+                    continue;
+                }
+                let is_dir = p.is_dir();
+                if !q.matches(&query::Item::new(&name, p, is_dir)) {
+                    continue;
+                }
+                if let Some(e) = to_entry(p) {
+                    if let Some(l) = line_with(p, &text) {
+                        snippets.insert(e.path.clone(), l);
+                    }
+                    items.push(e);
+                }
+            }
+        }
+        send(items, true, false, 0, snippets);
+        return;
+    }
+
     let mut stack = vec![root.to_path_buf()];
     let mut batch: Vec<Entry> = Vec::new();
     let (mut found, mut scanned) = (0usize, 0u64);
     let mut last = Instant::now();
     let mut truncated = false;
-    let send = |items: Vec<Entry>, done: bool, truncated: bool, scanned: u64| {
-        let _ = app.emit("search-results", SearchBatch { id, items, done, truncated, scanned_folders: scanned });
-    };
 
     'walk: while let Some(dir) = stack.pop() {
         if current.load(Ordering::Relaxed) != id {
@@ -1084,7 +1160,7 @@ fn run_search<R: Runtime>(app: &AppHandle<R>, current: &std::sync::atomic::Atomi
             let ft = e.file_type().ok();
             let is_real_dir = ft.map(|t| t.is_dir()).unwrap_or(false); // don't follow symlinks (avoids loops)
             let bundle = is_real_dir && BUNDLES.contains(&path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default().as_str());
-            let hit = if flat { !is_real_dir || bundle } else { name_matches(&name, &query) };
+            let hit = if flat { !is_real_dir || bundle } else { q.matches(&query::Item::new(&name, &path, is_real_dir)) };
             if hit {
                 if let Some(entry) = to_entry(&path) {
                     batch.push(entry);
@@ -1095,31 +1171,28 @@ fn run_search<R: Runtime>(app: &AppHandle<R>, current: &std::sync::atomic::Atomi
                     }
                 }
             }
-            if is_real_dir {
-                let ext = path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
-                if !BUNDLES.contains(&ext.as_str()) {
-                    subdirs.push(path);
-                }
+            if is_real_dir && !bundle && !(skip_junk && is_junk(&path)) {
+                subdirs.push(path);
             }
         }
         // visit subfolders in name order
         subdirs.sort_by(|a, b| b.cmp(a));
         stack.extend(subdirs);
         if !batch.is_empty() && (batch.len() >= 200 || last.elapsed().as_millis() >= 150) {
-            send(std::mem::take(&mut batch), false, false, scanned);
+            send(std::mem::take(&mut batch), false, false, scanned, HashMap::new());
             last = Instant::now();
         }
     }
     if current.load(Ordering::Relaxed) == id {
-        send(batch, true, truncated, scanned);
+        send(batch, true, truncated, scanned, HashMap::new());
     }
 }
 
 /// Starts a search; results arrive as "search-results" events tagged with `id`.
 #[tauri::command]
-async fn search_start(app: AppHandle, state: State<'_, SearchState>, root: String, query: String, show_hidden: bool, id: u64) -> Result<(), String> {
+async fn search_start(app: AppHandle, state: State<'_, SearchState>, root: String, query: String, show_hidden: bool, id: u64, skip_junk: Option<bool>) -> Result<(), String> {
     state.current.store(id, Ordering::Relaxed);
-    run_search(&app, &state.current, id, Path::new(&root), &query, show_hidden);
+    run_search(&app, &state.current, id, Path::new(&root), &query, show_hidden, skip_junk.unwrap_or(true));
     Ok(())
 }
 
@@ -1460,8 +1533,25 @@ pub fn run() {
         .manage(extras::SizeState::default())
         .manage(extras::ScanState::default())
         .manage(SearchState::default())
+        .setup(|app| {
+            // requests from Pane's Quick Actions in Finder's right-click menu
+            finder::start(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             props::item_info,
+            rules::rule_preview,
+            finder::take_finder_requests,
+            actions::run_custom_action,
+            recent::recent_files,
+            finder::finder_actions_installed,
+            finder::set_finder_actions,
+            rules::rules_run,
+            archive::archive_test,
+            archive::zip_info,
+            archive::sniff_archive,
+            archive::archive_add,
+            archive::archive_delete,
             props::props_size,
             props::props_cancel,
             props::set_attribute,
@@ -1731,10 +1821,10 @@ mod tests {
         let app = tauri::test::mock_app();
         let handle = app.handle().clone();
         let root = tmp("s");
-        for d in ["x1", "x2/deep", "x3", ".hidden", "Thing.app"] {
+        for d in ["x1", "x2/deep", "x3", ".hidden", "Thing.app", "proj/node_modules/pkg"] {
             fs::create_dir_all(root.join(d)).unwrap();
         }
-        for f in ["a.dta", "x1/b.dta", "x2/deep/c.dta", "x3/notes.txt", ".hidden/d.dta", "Thing.app/e.dta"] {
+        for f in ["a.dta", "x1/b.dta", "x2/deep/c.dta", "x3/notes.txt", ".hidden/d.dta", "Thing.app/e.dta", "proj/node_modules/pkg/z.dta"] {
             fs::write(root.join(f), b"1").unwrap();
         }
         let got = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -1750,11 +1840,25 @@ mod tests {
             }
         });
         let current = std::sync::atomic::AtomicU64::new(7);
-        run_search(&handle, &current, 7, &root, "*.dta", false);
+        run_search(&handle, &current, 7, &root, "*.dta", false, true);
         assert!(*done.lock().unwrap());
         let mut names = got.lock().unwrap().clone();
         names.sort();
-        assert_eq!(names, vec!["a.dta", "b.dta", "c.dta"]); // not hidden, not inside the .app
+        assert_eq!(names, vec!["a.dta", "b.dta", "c.dta"]); // not hidden, not inside the .app or node_modules
+        // the search language: either word, without one, only folders
+        let run = |q: &str, junk: bool| {
+            got.lock().unwrap().clear();
+            *done.lock().unwrap() = false;
+            run_search(&handle, &current, 7, &root, q, false, junk);
+            assert!(*done.lock().unwrap());
+            let mut n = got.lock().unwrap().clone();
+            n.sort();
+            n
+        };
+        assert_eq!(run("*.dta", false), vec!["a.dta", "b.dta", "c.dta", "z.dta"], "node_modules searched when asked");
+        assert_eq!(run("a.dta | notes", true), vec!["a.dta", "notes.txt"]);
+        assert_eq!(run("ext:dta -b -c", true), vec!["a.dta"]);
+        assert_eq!(run("kind:folder x", true), vec!["x1", "x2", "x3"]);
         let _ = fs::remove_dir_all(&root);
     }
 

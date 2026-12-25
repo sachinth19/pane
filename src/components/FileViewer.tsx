@@ -18,7 +18,7 @@ interface Props {
   onClose: () => void;
   /** After a save, so the list can refresh. */
   onSaved: (path: string) => void;
-  /** Ask the person (Pane's confirm window). */
+  /** Ask the user (Pane's confirm window). */
   confirm: (title: string, message: string, ok: string) => Promise<boolean>;
 }
 
