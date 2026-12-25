@@ -34,7 +34,7 @@ URL="https://github.com/$REPO/releases/download/v$VERSION/Pane.app.tar.gz"
 VERSION="$VERSION" SIG="$SIG" URL="$URL" OUTFILE="$OUT/latest.json" node -e '
   const { VERSION, SIG, URL, OUTFILE } = process.env;
   const p = { signature: SIG, url: URL };
-  // This version's CHANGELOG section, shown in Pane's update window.
+  // The CHANGELOG section for this version, shown in the update window.
   const log = require("fs").readFileSync("CHANGELOG.md", "utf8").split("\n");
   const start = log.indexOf("## " + VERSION);
   let notes = "";
