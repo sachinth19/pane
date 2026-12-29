@@ -5,7 +5,7 @@ import type { PositioningVirtualElement } from "@fluentui/react-components";
 import {
   Cloud20Regular, Cloud20Filled,
   ChevronDown12Regular, ChevronRight12Regular, Laptop20Regular, Star20Regular, History20Regular, Open20Regular,
-  TabAdd20Regular, StarAdd20Regular, StarDismiss20Regular, ArrowUp20Regular, ArrowDown20Regular,
+  TabAdd20Regular, WindowNew20Regular, StarAdd20Regular, StarDismiss20Regular, ArrowUp20Regular, ArrowDown20Regular,
   ArrowEject20Regular, Broom20Regular,
   Delete20Regular, Search20Regular, Globe20Regular, Circle12Filled, Dismiss16Regular,
 } from "@fluentui/react-icons";
@@ -24,6 +24,7 @@ interface Props {
   current: string;
   onNavigate: (path: string) => void;
   onOpenInNewTab: (path: string) => void;
+  onOpenInNewWindow: (path: string) => void;
   onAddFavorite: (path: string) => void;
   onRemoveFavorite: (path: string) => void;
   onMoveFavorite: (path: string, delta: number) => void;
@@ -261,6 +262,7 @@ export function Sidebar(p: Props) {
             <MenuList>
               <MenuItem icon={<Open20Regular />} onClick={() => p.onNavigate(ctx.path)}>Open</MenuItem>
               <MenuItem icon={<TabAdd20Regular />} onClick={() => p.onOpenInNewTab(ctx.path)}>Open in new tab</MenuItem>
+              <MenuItem icon={<WindowNew20Regular />} onClick={() => p.onOpenInNewWindow(ctx.path)}>Open in new window</MenuItem>
               <MenuDivider />
               {ctx.favorite ? (
                 <>

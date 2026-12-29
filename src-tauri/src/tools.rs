@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State};
+use tauri::State;
 
 use super::extras::{dir_size, ScanState};
 use super::{err, numbered_name, to_entry, Entry};
@@ -617,10 +617,10 @@ fn map_node(path: &Path, depth: usize, stop: &dyn Fn() -> bool) -> Option<Node> 
 
 /// Sizes of everything under `root`, three levels deep, for the ring chart.
 #[tauri::command]
-pub async fn disk_map(app: AppHandle, state: State<'_, ScanState>, root: String, id: u64) -> Result<Node, String> {
-    state.current().store(id, Ordering::Relaxed);
+pub async fn disk_map(window: tauri::WebviewWindow, state: State<'_, crate::windows::PerWindow<ScanState>>, root: String, id: u64) -> Result<Node, String> {
+    let st = state.get(window.label());
+    st.current().store(id, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
-        let st = app.state::<ScanState>();
         let stop = || st.current().load(Ordering::Relaxed) != id;
         map_node(Path::new(&root), 0, &stop).ok_or_else(|| "__cancelled__".to_string())
     })

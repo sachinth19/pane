@@ -8,7 +8,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { check } from "@tauri-apps/plugin-updater";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { inTauri } from "./api";
+import { inTauri, isMainWindow } from "./api";
 
 const AUTO_KEY = "pane.autoUpdate";
 const SKIP_KEY = "pane.skipVersion";
@@ -106,7 +106,8 @@ export function useUpdater() {
   }, [install]);
 
   useEffect(() => {
-    if (!inTauri) return;
+    // Only the first window checks on its own; any window can still check from the menu.
+    if (!inTauri || !isMainWindow) return;
     const first = window.setTimeout(() => checkNow(true), FIRST_CHECK_MS);
     const every = window.setInterval(() => checkNow(true), CHECK_EVERY_MS);
     // macOS may pause timers while the window is hidden, so check when Pane is shown again too.

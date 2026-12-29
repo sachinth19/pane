@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 #[cfg(target_os = "macos")]
 mod drag_out;
@@ -25,6 +25,7 @@ mod rules;
 mod finder;
 mod actions;
 mod recent;
+mod windows;
 mod query;
 mod trash_bin;
 mod tools;
@@ -350,6 +351,8 @@ struct Progress {
 
 struct Prog<'a, R: Runtime> {
     app: &'a AppHandle<R>,
+    /// The window that started it; only that one shows the progress.
+    to: Option<&'a str>,
     cancel: &'a AtomicBool,
     paused: Option<&'a AtomicBool>,
     p: Progress,
@@ -360,7 +363,7 @@ impl<R: Runtime> Prog<'_, R> {
     fn emit(&mut self, force: bool) {
         if force || self.last.elapsed().as_millis() >= 100 {
             self.last = Instant::now();
-            let _ = self.app.emit("transfer-progress", self.p.clone());
+            windows::send(self.app, self.to, "transfer-progress", self.p.clone());
         }
     }
     /// Stops with `Interrupted` when cancelled; waits here while paused.
@@ -596,7 +599,7 @@ pub struct TransferResult {
 
 /// Copies (or moves) each job with progress events. An item that fails is reported and the
 /// rest carry on; cancelling stops everything. A half-copied item is removed.
-fn run_jobs<R: Runtime>(app: &AppHandle<R>, cancel: &AtomicBool, paused: Option<&AtomicBool>, jobs: Vec<Job>, is_move: bool, dest_label: String) -> io::Result<TransferResult> {
+fn run_jobs<R: Runtime>(app: &AppHandle<R>, to: Option<&str>, cancel: &AtomicBool, paused: Option<&AtomicBool>, jobs: Vec<Job>, is_move: bool, dest_label: String) -> io::Result<TransferResult> {
     let mut out = TransferResult::default();
     if jobs.is_empty() {
         return Ok(out);
@@ -607,6 +610,7 @@ fn run_jobs<R: Runtime>(app: &AppHandle<R>, cancel: &AtomicBool, paused: Option<
     }
     let mut pr = Prog {
         app,
+        to,
         cancel,
         paused,
         last: Instant::now(),
@@ -666,7 +670,7 @@ fn io_to_string(e: io::Error) -> String {
 
 /// Copies or moves items into `dest`. `policy` says, per source path, what to do when the
 /// destination already has an item with that name ("replace", "skip", "newer" or "keep").
-fn transfer<R: Runtime>(app: &AppHandle<R>, state: &TransferState, paths: Vec<String>, dest: String, is_move: bool, policy: HashMap<String, String>) -> Result<TransferResult, String> {
+fn transfer<R: Runtime>(app: &AppHandle<R>, to: Option<&str>, state: &TransferState, paths: Vec<String>, dest: String, is_move: bool, policy: HashMap<String, String>) -> Result<TransferResult, String> {
     state.cancel.store(false, Ordering::Relaxed);
     let dest_path = PathBuf::from(&dest);
     let mut out = TransferResult::default();
@@ -715,20 +719,20 @@ fn transfer<R: Runtime>(app: &AppHandle<R>, state: &TransferState, paths: Vec<St
         }
         jobs.push(Job { src, target, merge });
     }
-    let done = run_jobs(app, &state.cancel, Some(&state.paused), jobs, is_move, dest).map_err(io_to_string)?;
+    let done = run_jobs(app, to, &state.cancel, Some(&state.paused), jobs, is_move, dest).map_err(io_to_string)?;
     out.pairs.extend(done.pairs);
     out.failed.extend(done.failed);
     Ok(out)
 }
 
 #[tauri::command]
-async fn copy_items(app: AppHandle, state: State<'_, TransferState>, paths: Vec<String>, dest: String, policy: Option<HashMap<String, String>>) -> Result<TransferResult, String> {
-    transfer(&app, &state, paths, dest, false, policy.unwrap_or_default())
+async fn copy_items(app: AppHandle, window: tauri::WebviewWindow, state: State<'_, windows::PerWindow<TransferState>>, paths: Vec<String>, dest: String, policy: Option<HashMap<String, String>>) -> Result<TransferResult, String> {
+    transfer(&app, Some(window.label()), &state.get(window.label()), paths, dest, false, policy.unwrap_or_default())
 }
 
 #[tauri::command]
-async fn move_items(app: AppHandle, state: State<'_, TransferState>, paths: Vec<String>, dest: String, policy: Option<HashMap<String, String>>) -> Result<TransferResult, String> {
-    transfer(&app, &state, paths, dest, true, policy.unwrap_or_default())
+async fn move_items(app: AppHandle, window: tauri::WebviewWindow, state: State<'_, windows::PerWindow<TransferState>>, paths: Vec<String>, dest: String, policy: Option<HashMap<String, String>>) -> Result<TransferResult, String> {
+    transfer(&app, Some(window.label()), &state.get(window.label()), paths, dest, true, policy.unwrap_or_default())
 }
 
 /// An item that already exists at the destination of a copy or move.
@@ -784,7 +788,7 @@ async fn find_conflicts(paths: Vec<String>, dest: String) -> Vec<Conflict> {
 }
 
 /// Undo of a move: puts each item back at exactly its original path.
-fn move_back<R: Runtime>(app: &AppHandle<R>, cancel: &AtomicBool, pairs: Vec<Pair>) -> Result<(), String> {
+fn move_back<R: Runtime>(app: &AppHandle<R>, to: Option<&str>, cancel: &AtomicBool, pairs: Vec<Pair>) -> Result<(), String> {
     cancel.store(false, Ordering::Relaxed);
     let mut jobs = Vec::new();
     let mut label = String::new();
@@ -804,7 +808,7 @@ fn move_back<R: Runtime>(app: &AppHandle<R>, cancel: &AtomicBool, pairs: Vec<Pai
             jobs.push(Job { src: c, target: o, merge: None });
         }
     }
-    let r = run_jobs(app, cancel, None, jobs, true, label).map_err(io_to_string)?;
+    let r = run_jobs(app, to, cancel, None, jobs, true, label).map_err(io_to_string)?;
     match r.failed.first() {
         Some((item, why)) => Err(format!("Couldn't move back {item}: {why}")),
         None => Ok(()),
@@ -812,20 +816,21 @@ fn move_back<R: Runtime>(app: &AppHandle<R>, cancel: &AtomicBool, pairs: Vec<Pai
 }
 
 #[tauri::command]
-async fn undo_move(app: AppHandle, state: State<'_, TransferState>, pairs: Vec<Pair>) -> Result<(), String> {
-    move_back(&app, &state.cancel, pairs)
+async fn undo_move(app: AppHandle, window: tauri::WebviewWindow, state: State<'_, windows::PerWindow<TransferState>>, pairs: Vec<Pair>) -> Result<(), String> {
+    move_back(&app, Some(window.label()), &state.get(window.label()).cancel, pairs)
 }
 
 #[tauri::command]
-fn cancel_transfer(state: State<'_, TransferState>) {
+fn cancel_transfer(window: tauri::WebviewWindow, state: State<'_, windows::PerWindow<TransferState>>) {
+    let state = state.get(window.label());
     state.cancel.store(true, Ordering::Relaxed);
     state.paused.store(false, Ordering::Relaxed);
 }
 
 /// Pauses or resumes the copy or move that's running.
 #[tauri::command]
-fn pause_transfer(state: State<'_, TransferState>, paused: bool) {
-    state.paused.store(paused, Ordering::Relaxed);
+fn pause_transfer(window: tauri::WebviewWindow, state: State<'_, windows::PerWindow<TransferState>>, paused: bool) {
+    state.get(window.label()).paused.store(paused, Ordering::Relaxed);
 }
 
 // ---------- Drives ("This PC") ----------
@@ -1095,9 +1100,9 @@ fn name_matches(name: &str, query: &str) -> bool {
     glob(&p, &n)
 }
 
-fn run_search<R: Runtime>(app: &AppHandle<R>, current: &std::sync::atomic::AtomicU64, id: u64, root: &Path, query: &str, show_hidden: bool, skip_junk: bool) {
+fn run_search<R: Runtime>(app: &AppHandle<R>, to: Option<&str>, current: &std::sync::atomic::AtomicU64, id: u64, root: &Path, query: &str, show_hidden: bool, skip_junk: bool) {
     let send = |items: Vec<Entry>, done: bool, truncated: bool, scanned: u64, snippets: HashMap<String, String>| {
-        let _ = app.emit("search-results", SearchBatch { id, items, done, truncated, scanned_folders: scanned, snippets });
+        windows::send(app, to, "search-results", SearchBatch { id, items, done, truncated, scanned_folders: scanned, snippets });
     };
     // Flat view: every file in the folder and its subfolders (folders themselves aren't listed).
     let flat = query.trim() == "::flat::";
@@ -1190,15 +1195,16 @@ fn run_search<R: Runtime>(app: &AppHandle<R>, current: &std::sync::atomic::Atomi
 
 /// Starts a search; results arrive as "search-results" events tagged with `id`.
 #[tauri::command]
-async fn search_start(app: AppHandle, state: State<'_, SearchState>, root: String, query: String, show_hidden: bool, id: u64, skip_junk: Option<bool>) -> Result<(), String> {
+async fn search_start(app: AppHandle, window: tauri::WebviewWindow, state: State<'_, windows::PerWindow<SearchState>>, root: String, query: String, show_hidden: bool, id: u64, skip_junk: Option<bool>) -> Result<(), String> {
+    let state = state.get(window.label());
     state.current.store(id, Ordering::Relaxed);
-    run_search(&app, &state.current, id, Path::new(&root), &query, show_hidden, skip_junk.unwrap_or(true));
+    run_search(&app, Some(window.label()), &state.current, id, Path::new(&root), &query, show_hidden, skip_junk.unwrap_or(true));
     Ok(())
 }
 
 #[tauri::command]
-fn search_cancel(state: State<'_, SearchState>) {
-    state.current.store(0, Ordering::Relaxed);
+fn search_cancel(window: tauri::WebviewWindow, state: State<'_, windows::PerWindow<SearchState>>) {
+    state.get(window.label()).current.store(0, Ordering::Relaxed);
 }
 
 #[tauri::command]
@@ -1469,10 +1475,11 @@ async fn start_drag_out(app: AppHandle, window: tauri::WebviewWindow, paths: Vec
     {
         let ns_window = window.ns_window().map_err(err)? as usize;
         let handle = app.clone();
+        let label = window.label().to_owned();
         let (tx, rx) = std::sync::mpsc::channel();
         app.run_on_main_thread(move || {
             let on_end = Box::new(move |dropped: bool| {
-                let _ = handle.emit("drag-out-ended", dropped);
+                windows::send(&handle, Some(&label), "drag-out-ended", dropped);
             });
             // SAFETY: the pointer comes from Tauri's live main window, used on the main thread.
             let r = unsafe { drag_out::start(ns_window as *mut std::ffi::c_void, &paths, &icon, move_files, on_end) };
@@ -1529,14 +1536,40 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--background"])))
         .manage(terminal::Terminals::default())
         .manage(watch::Watch::default())
-        .manage(TransferState::default())
-        .manage(extras::SizeState::default())
-        .manage(extras::ScanState::default())
-        .manage(SearchState::default())
+        .manage(windows::PerWindow::<TransferState>::default())
+        .manage(windows::PerWindow::<extras::SizeState>::default())
+        .manage(windows::PerWindow::<extras::ScanState>::default())
+        .manage(windows::PerWindow::<SearchState>::default())
+        .manage(windows::StartAt::default())
         .setup(|app| {
             // requests from Pane's Quick Actions in Finder's right-click menu
             finder::start(app.handle().clone());
+            if let Some(main) = app.get_webview_window("main") {
+                windows::hide_traffic_lights(&main);
+            }
+            #[cfg(target_os = "macos")]
+            windows::add_dock_menu(app.handle());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // macOS can bring its buttons back after full screen; hide them again.
+            if let tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(true) = event {
+                if let Some(w) = window.app_handle().get_webview_window(window.label()) {
+                    windows::hide_traffic_lights(&w);
+                }
+            }
+            if let tauri::WindowEvent::Destroyed = event {
+                let app = window.app_handle();
+                let label = window.label();
+                watch::forget(app, label);
+                app.state::<windows::PerWindow<TransferState>>().forget(label);
+                app.state::<windows::PerWindow<SearchState>>().forget(label);
+                app.state::<windows::PerWindow<extras::SizeState>>().forget(label);
+                app.state::<windows::PerWindow<extras::ScanState>>().forget(label);
+                if label != "main" {
+                    windows::send(app, Some("main"), "pane-window-closed", ());
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             props::item_info,
@@ -1637,7 +1670,9 @@ pub fn run() {
             terminal::term_cd,
             terminal::term_close,
             share_files,
-            launched_in_background
+            launched_in_background,
+            windows::new_window,
+            windows::window_start
         ])
         .build(tauri::generate_context!())
         .expect("error while running Pane")
@@ -1719,7 +1754,7 @@ mod tests {
         fs::write(src.join("sub/a.txt"), b"hello").unwrap();
 
         // chunked copy path (as across drives)
-        let mut pr = Prog { app: &handle, cancel, paused: None, last: Instant::now(), p: Progress {
+        let mut pr = Prog { app: &handle, to: None, cancel, paused: None, last: Instant::now(), p: Progress {
             op: "copy".into(), dest: String::new(), done_bytes: 0, total_bytes: 0, done_files: 0,
             total_files: 0, current: String::new(), finished: false } };
         copy_file(&src.join("big.bin"), &dst.join("big-chunked.bin"), &mut pr, false).unwrap();
@@ -1736,26 +1771,26 @@ mod tests {
         let s = src.to_string_lossy().to_string();
         let d = dst.to_string_lossy().to_string();
         cancel.store(false, Ordering::Relaxed);
-        transfer(&handle, &state, vec![s.clone()], d.clone(), false, no()).unwrap();
-        let second = transfer(&handle, &state, vec![s.clone()], d.clone(), false, no()).unwrap().pairs;
+        transfer(&handle, None, &state, vec![s.clone()], d.clone(), false, no()).unwrap();
+        let second = transfer(&handle, None, &state, vec![s.clone()], d.clone(), false, no()).unwrap().pairs;
         assert_eq!(second[0].1, dst.join("src - Copy").to_string_lossy());
         assert_eq!(fs::read(dst.join("src/sub/a.txt")).unwrap(), b"hello");
         assert!(dst.join("src - Copy/big.bin").exists());
 
         // moving into own subfolder is refused; moving elsewhere works
-        assert!(transfer(&handle, &state, vec![s.clone()], src.join("sub").to_string_lossy().to_string(), true, no()).is_err());
-        let moved = transfer(&handle, &state, vec![src.join("sub/a.txt").to_string_lossy().to_string()], d.clone(), true, no()).unwrap().pairs;
+        assert!(transfer(&handle, None, &state, vec![s.clone()], src.join("sub").to_string_lossy().to_string(), true, no()).is_err());
+        let moved = transfer(&handle, None, &state, vec![src.join("sub/a.txt").to_string_lossy().to_string()], d.clone(), true, no()).unwrap().pairs;
         assert!(!src.join("sub/a.txt").exists());
         assert!(dst.join("a.txt").exists());
         assert_eq!(moved[0].1, dst.join("a.txt").to_string_lossy());
 
         // undo puts it back exactly where it was
-        move_back(&handle, cancel, moved).unwrap();
+        move_back(&handle, None, cancel, moved).unwrap();
         assert!(src.join("sub/a.txt").exists());
         assert!(!dst.join("a.txt").exists());
 
         // a copy reports where each copy went
-        let copied = transfer(&handle, &state, vec![src.join("sub/a.txt").to_string_lossy().to_string()], d.clone(), false, no()).unwrap().pairs;
+        let copied = transfer(&handle, None, &state, vec![src.join("sub/a.txt").to_string_lossy().to_string()], d.clone(), false, no()).unwrap().pairs;
         assert_eq!(copied[0].1, dst.join("a.txt").to_string_lossy());
         let _ = fs::remove_dir_all(&root);
     }
@@ -1781,7 +1816,7 @@ mod tests {
 
         // skip leaves the old file alone
         let pol = HashMap::from([(s(&a.join("x.txt")), "skip".to_string())]);
-        let r = transfer(&handle, &state, vec![s(&a.join("x.txt"))], s(&b), false, pol).unwrap();
+        let r = transfer(&handle, None, &state, vec![s(&a.join("x.txt"))], s(&b), false, pol).unwrap();
         assert!(r.pairs.is_empty());
         assert_eq!(fs::read(b.join("x.txt")).unwrap(), b"old");
 
@@ -1789,12 +1824,12 @@ mod tests {
         let old = SystemTime::now() - std::time::Duration::from_secs(3600);
         fs::File::options().write(true).open(a.join("x.txt")).unwrap().set_modified(old).unwrap();
         let pol = HashMap::from([(s(&a.join("x.txt")), "newer".to_string())]);
-        transfer(&handle, &state, vec![s(&a.join("x.txt"))], s(&b), false, pol).unwrap();
+        transfer(&handle, None, &state, vec![s(&a.join("x.txt"))], s(&b), false, pol).unwrap();
         assert_eq!(fs::read(b.join("x.txt")).unwrap(), b"old");
 
         // folders with the same name are combined; with "skip", clashing files inside stay as they were
         let pol = HashMap::from([(s(&a.join("docs")), "skip".to_string())]);
-        let r = transfer(&handle, &state, vec![s(&a.join("docs"))], s(&b), false, pol).unwrap();
+        let r = transfer(&handle, None, &state, vec![s(&a.join("docs"))], s(&b), false, pol).unwrap();
         assert!(r.failed.is_empty());
         assert_eq!(fs::read(b.join("docs/one.txt")).unwrap(), b"1");
         assert_eq!(fs::read(b.join("docs/two.txt")).unwrap(), b"2");
@@ -1840,7 +1875,7 @@ mod tests {
             }
         });
         let current = std::sync::atomic::AtomicU64::new(7);
-        run_search(&handle, &current, 7, &root, "*.dta", false, true);
+        run_search(&handle, None, &current, 7, &root, "*.dta", false, true);
         assert!(*done.lock().unwrap());
         let mut names = got.lock().unwrap().clone();
         names.sort();
@@ -1849,7 +1884,7 @@ mod tests {
         let run = |q: &str, junk: bool| {
             got.lock().unwrap().clear();
             *done.lock().unwrap() = false;
-            run_search(&handle, &current, 7, &root, q, false, junk);
+            run_search(&handle, None, &current, 7, &root, q, false, junk);
             assert!(*done.lock().unwrap());
             let mut n = got.lock().unwrap().clone();
             n.sort();

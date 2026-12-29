@@ -924,3 +924,7 @@ pre.action-out { margin: 0; max-height: 50vh; overflow: auto; padding: 10px; bor
 .photo .thumb { width: 100% !important; height: 100% !important; }
 .photo .thumb-pic { width: 100%; height: 100%; display: block; position: relative; }
 .photo .thumb-pic img { width: 100%; height: 100%; max-width: none !important; max-height: none !important; object-fit: cover; border-radius: 0; box-shadow: none; }
+
+/* Zoom and full screen: let the page keep up with the window's animation */
+[data-resizing] *, [data-resizing] *::before, [data-resizing] *::after { transition: none !important; animation: none !important; }
+[data-fullscreen] .app { border-radius: 0 !important; }

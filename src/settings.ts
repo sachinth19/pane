@@ -1,6 +1,6 @@
 import type { GroupBy } from "./types";
 // Pane's options, remembered between launches (Options window: ⋯ > Options).
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ViewMode } from "./types";
 
 /** A shell command on the right-click menu (Options > Custom actions). */
@@ -85,6 +85,12 @@ function load(): Settings {
 
 export function useSettings() {
   const [settings, setState] = useState<Settings>(load);
+  // A change made in another Pane window shows up here too.
+  useEffect(() => {
+    const on = (e: StorageEvent) => { if (e.key === KEY) setState(load()); };
+    window.addEventListener("storage", on);
+    return () => window.removeEventListener("storage", on);
+  }, []);
   const set = (patch: Partial<Settings>) => setState((s) => {
     const next = { ...s, ...patch };
     try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }

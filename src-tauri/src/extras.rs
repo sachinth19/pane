@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, State};
 
 use super::{err, numbered_name};
 
@@ -79,17 +79,18 @@ pub(crate) fn dir_size(path: &Path, stop: &dyn Fn() -> bool) -> Option<u64> {
 /// Works out the sizes of `paths` one by one, sending a "folder-size" event for each.
 /// A newer request (another `id`) stops this one.
 #[tauri::command]
-pub async fn folder_sizes(app: AppHandle, state: State<'_, SizeState>, paths: Vec<String>, id: u64) -> Result<(), String> {
-    state.current.store(id, Ordering::Relaxed);
+pub async fn folder_sizes(app: AppHandle, window: tauri::WebviewWindow, state: State<'_, crate::windows::PerWindow<SizeState>>, paths: Vec<String>, id: u64) -> Result<(), String> {
+    let st = state.get(window.label());
+    let label = window.label().to_owned();
+    st.current.store(id, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
-        let st = app.state::<SizeState>();
         let stop = || st.current.load(Ordering::Relaxed) != id;
         for p in paths {
             if stop() {
                 return;
             }
             if let Some(size) = dir_size(Path::new(&p), &stop) {
-                let _ = app.emit("folder-size", FolderSize { id, path: p, size });
+                crate::windows::send(&app, Some(&label), "folder-size", FolderSize { id, path: p, size });
             }
         }
     })
@@ -522,10 +523,10 @@ fn regroup(groups: Vec<Vec<FileInfo>>, stop: &dyn Fn() -> bool, key: impl Fn(&Fi
 
 /// Groups of identical files under `root` (same size, then same content), biggest waste first.
 #[tauri::command]
-pub async fn find_duplicates(app: AppHandle, state: State<'_, ScanState>, root: String, id: u64) -> Result<Vec<Vec<FileInfo>>, String> {
-    state.current.store(id, Ordering::Relaxed);
+pub async fn find_duplicates(window: tauri::WebviewWindow, state: State<'_, crate::windows::PerWindow<ScanState>>, root: String, id: u64) -> Result<Vec<Vec<FileInfo>>, String> {
+    let st = state.get(window.label());
+    st.current.store(id, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
-        let st = app.state::<ScanState>();
         let stop = || st.current.load(Ordering::Relaxed) != id;
         let mut by_size: HashMap<u64, Vec<FileInfo>> = HashMap::new();
         walk_files(Path::new(&root), &stop, |p, m| {
@@ -558,10 +559,10 @@ pub struct BigResult {
 
 /// What's using the space under `root`: the 200 biggest files, and the size of each item in it.
 #[tauri::command]
-pub async fn biggest_files(app: AppHandle, state: State<'_, ScanState>, root: String, id: u64) -> Result<BigResult, String> {
-    state.current.store(id, Ordering::Relaxed);
+pub async fn biggest_files(window: tauri::WebviewWindow, state: State<'_, crate::windows::PerWindow<ScanState>>, root: String, id: u64) -> Result<BigResult, String> {
+    let st = state.get(window.label());
+    st.current.store(id, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
-        let st = app.state::<ScanState>();
         let stop = || st.current.load(Ordering::Relaxed) != id;
         let root = PathBuf::from(&root);
         let mut heap: BinaryHeap<std::cmp::Reverse<FileInfo>> = BinaryHeap::new();
@@ -602,8 +603,8 @@ pub async fn biggest_files(app: AppHandle, state: State<'_, ScanState>, root: St
 
 /// Stops a running duplicate or big-file scan.
 #[tauri::command]
-pub fn cancel_scan(state: State<'_, ScanState>) {
-    state.current.store(0, Ordering::Relaxed);
+pub fn cancel_scan(window: tauri::WebviewWindow, state: State<'_, crate::windows::PerWindow<ScanState>>) {
+    state.get(window.label()).current.store(0, Ordering::Relaxed);
 }
 
 // ---------- .DS_Store files ----------

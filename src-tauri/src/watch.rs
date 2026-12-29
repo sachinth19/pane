@@ -16,6 +16,8 @@ pub struct Watch {
 struct Inner {
     watcher: RecommendedWatcher,
     watched: HashSet<PathBuf>,
+    /// What each window has on screen; the watcher covers all of them.
+    wanted: std::collections::HashMap<String, HashSet<PathBuf>>,
 }
 
 impl Default for Watch {
@@ -82,15 +84,33 @@ static SET_TX: Mutex<Option<mpsc::Sender<HashSet<PathBuf>>>> = Mutex::new(None);
 
 /// Watch exactly these folders (and /Volumes, for drives coming and going).
 #[tauri::command]
-pub fn watch_dirs<R: Runtime>(app: AppHandle<R>, state: tauri::State<'_, Watch>, paths: Vec<String>) -> Result<(), String> {
+pub fn watch_dirs<R: Runtime>(app: AppHandle<R>, window: tauri::WebviewWindow<R>, state: tauri::State<'_, Watch>, paths: Vec<String>) -> Result<(), String> {
+    let mine: HashSet<PathBuf> = paths.into_iter().map(PathBuf::from).filter(|p| p.is_dir()).collect();
+    set_wanted(&app, &state, window.label(), Some(mine))
+}
+
+/// A window closed: stop watching what only it had open.
+pub fn forget<R: Runtime>(app: &AppHandle<R>, label: &str) {
+    use tauri::Manager;
+    let _ = set_wanted(app, &app.state::<Watch>(), label, None);
+}
+
+fn set_wanted<R: Runtime>(app: &AppHandle<R>, state: &Watch, label: &str, mine: Option<HashSet<PathBuf>>) -> Result<(), String> {
     let mut guard = state.inner.lock().map_err(|e| e.to_string())?;
     if guard.is_none() {
-        let (watcher, set_tx) = start(app).map_err(|e| e.to_string())?;
+        if mine.is_none() {
+            return Ok(());
+        }
+        let (watcher, set_tx) = start(app.clone()).map_err(|e| e.to_string())?;
         *SET_TX.lock().map_err(|e| e.to_string())? = Some(set_tx);
-        *guard = Some(Inner { watcher, watched: HashSet::new() });
+        *guard = Some(Inner { watcher, watched: HashSet::new(), wanted: Default::default() });
     }
     let inner = guard.as_mut().expect("watcher started above");
-    let mut want: HashSet<PathBuf> = paths.into_iter().map(PathBuf::from).filter(|p| p.is_dir()).collect();
+    match mine {
+        Some(m) => { inner.wanted.insert(label.to_owned(), m); }
+        None => { inner.wanted.remove(label); }
+    }
+    let mut want: HashSet<PathBuf> = inner.wanted.values().flatten().cloned().collect();
     if Path::new(VOLUMES).is_dir() {
         want.insert(PathBuf::from(VOLUMES));
     }

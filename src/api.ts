@@ -1,3 +1,4 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
 // Thin wrapper over the Rust commands. When opened in a normal browser
 // (npm run dev without Tauri) it falls back to fake data so you can work on the UI.
 import { logged } from "./oplog";
@@ -118,6 +119,9 @@ let mockSizeCb: ((p: SizeProgress) => void) | null = null;
 const inTauriNow = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+/** The first window looks after the app-wide jobs (folder rules, Finder requests, updates,
+ * the global shortcut, saving tabs). Windows from File > New Window are labelled "pane-N". */
+export const isMainWindow: boolean = !inTauri || getCurrentWindow().label === "main";
 
 function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   // Commands that change files are recorded in the operations log.
@@ -137,6 +141,8 @@ export const api = {
   archiveExtract: (archive: string, raws: string[], password?: string) => call<string[]>("archive_extract", { archive, raws, password: password ?? null }),
   archiveOpen: (archive: string, raw: string, password?: string) => call<string>("archive_open", { archive, raw, password: password ?? null }),
   /** Checks every item; resolves to the number of files checked. */
+  newWindow: (path?: string) => (inTauri ? call<void>("new_window", { path: path ?? null }) : Promise.resolve(void window.open(location.href, "_blank"))),
+  windowStart: () => call<string | null>("window_start"),
   recentFiles: (limit?: number) => call<Entry[]>("recent_files", { limit: limit ?? null }),
   runAction: (command: string, dir: string, paths: string[]) =>
     call<{ ok: boolean; output: string }>("run_custom_action", { command, dir, paths }),
@@ -697,6 +703,7 @@ async function mock(cmd: string, a: Record<string, any> = {}): Promise<unknown> 
     case "archive_extract": return ((a.raws as string[]) ?? []).map((r) => "/tmp/pane-extract/" + r);
     case "archive_open": return "/tmp/pane-open/" + String(a.raw);
     case "archive_test": return 4;
+    case "window_start": return null;
     case "recent_files": return [...(mockFs[HOME + "/Documents"] ?? []).filter((e) => !e.is_dir), ...(mockFs[HOME + "/Downloads"] ?? []).filter((e) => !e.is_dir)].slice(0, 9);
     case "run_custom_action": return { ok: true, output: `ran: ${a.command}\n${(a.paths as string[]).join("\n")}` };
     case "rule_preview": {

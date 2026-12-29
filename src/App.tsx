@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } fro
 import {
   Dialog, DialogSurface, DialogBody, DialogTitle, DialogContent, DialogActions, Button,
 } from "@fluentui/react-components";
-import { api, cachedIcon, cachedTypeIcon, getIcon, inTauri, startSearch, FLAT_QUERY } from "./api";
+import { api, cachedIcon, cachedTypeIcon, getIcon, inTauri, isMainWindow, startSearch, FLAT_QUERY } from "./api";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";
 import type { AppInfo, ArcItem, CloudPlace, ConflictChoice, Entry, ImageOp, Location, MediaInfo, NewFileKind, Rule, RuleHit, Tag, Volume } from "./api";
@@ -10,7 +10,7 @@ import type { Clipboard, Group, SortKey, Tab, ViewMode } from "./types";
 import { useSettings, folderView, saveFolderView, loadTabs, saveTabs, addRecent, loadRecent, loadSaved, storeSaved, NO_FILTERS } from "./settings";
 import type { SavedSearch, SearchFilters, ExtraColumn } from "./settings";
 import { register as registerShortcut, unregister as unregisterShortcut } from "@tauri-apps/plugin-global-shortcut";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getAllWindows, getCurrentWindow } from "@tauri-apps/api/window";
 import { CommandPalette } from "./components/CommandPalette";
 import type { PaletteAction } from "./components/CommandPalette";
 import { TerminalPanel } from "./components/TerminalPanel";
@@ -34,7 +34,7 @@ import type { ActionId } from "./keymap";
 import type { SendTo } from "./components/ContextMenu";
 import { useUpdater } from "./updater";
 import { baseName, parentOf, typeLabel, THIS_PC, setBootName, TAG_PREFIX, RECENTS, isVirtual, cleanPath, ARCH_PREFIX, archParts, archPath, isBrowsableArchive, setArchiveAlias } from "./format";
-import { TitleBar } from "./components/TitleBar";
+import { TitleBar, toggleFullscreen } from "./components/TitleBar";
 import { AddressRow } from "./components/AddressRow";
 import type { AddressRowHandle } from "./components/AddressRow";
 import { CommandBar } from "./components/CommandBar";
@@ -297,6 +297,7 @@ export default function App() {
   runRulesRef.current = runRules;
   // every few minutes while Pane is open (and shortly after it starts)
   useEffect(() => {
+    if (!isMainWindow) return;
     const tick = () => runRulesRef.current(rulesRef.current);
     const first = window.setTimeout(tick, 15_000);
     const every = window.setInterval(tick, 3 * 60_000);
@@ -305,7 +306,7 @@ export default function App() {
   /** Quick Actions from Finder's right-click menu: open, compress, extract or encrypt with Pane. */
   const finderRef = useRef<(r: { action: string; paths: string[] }) => void>(() => {});
   useEffect(() => {
-    if (!inTauri) return;
+    if (!inTauri || !isMainWindow) return;
     const take = () => api.takeFinderRequests().then((rs) => rs.forEach((r) => finderRef.current(r))).catch(() => {});
     take();
     const un = listen("finder-request", take);
@@ -410,6 +411,15 @@ export default function App() {
       const h = await api.homeDir();
       setHome(h);
       setLocations(await api.locations());
+      // A new window opens where it was asked to, or on This PC.
+      if (!isMainWindow) {
+        const start = await api.windowStart().catch(() => null);
+        const t = newTab(start ?? THIS_PC);
+        setTabs([t]);
+        setActiveId(t.id);
+        api.devApps().then(setDevApps).catch(() => {});
+        return;
+      }
       // Reopen last session's tabs; otherwise open on This PC, like Windows.
       const saved = settings.reopenTabs ? loadTabs() : null;
       const restored: Tab[] = [];
@@ -424,7 +434,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (tabs.length) saveTabs(tabs.map((t) => t.path), Math.max(0, tabs.findIndex((t) => t.id === activeId)));
+    if (tabs.length && isMainWindow) saveTabs(tabs.map((t) => t.path), Math.max(0, tabs.findIndex((t) => t.id === activeId)));
   }, [tabs, activeId]);
 
   // ---------- loading ----------
@@ -1272,15 +1282,23 @@ export default function App() {
   useEffect(() => {
     if (!inTauri) return;
     const w = getCurrentWindow();
+    if (!isMainWindow) return; // other windows just close
     api.launchedInBackground().then((bg) => { if (bg) w.hide(); }).catch(() => {});
+    // The first window stays (hidden) while other windows are open, since it runs folder rules,
+    // Finder requests and the global shortcut for all of them.
+    const others = async () => (await getAllWindows()).filter((x) => x.label !== w.label).length;
     const un = w.onCloseRequested(async (e) => {
-      if (settingsRef.current.keepRunning) { e.preventDefault(); await w.hide(); }
+      if (settingsRef.current.keepRunning || (await others()) > 0) { e.preventDefault(); await w.hide(); }
     });
-    return () => { un.then((f) => f()); };
+    // ...and when the last of the others closes, Pane quits unless it's meant to keep running.
+    const un2 = listen("pane-window-closed", async () => {
+      if (!settingsRef.current.keepRunning && !(await w.isVisible()) && (await others()) === 0) await w.destroy();
+    });
+    return () => { un.then((f) => f()); un2.then((f) => f()); };
   }, []);
   useEffect(() => {
     const key = settings.globalShortcut;
-    if (!inTauri || !key) return;
+    if (!inTauri || !key || !isMainWindow) return;
     const w = getCurrentWindow();
     registerShortcut(key, async (ev) => {
       if (ev.state !== "Pressed") return;
@@ -1748,6 +1766,8 @@ export default function App() {
     edit: () => runTool("edit"),
     flatView: () => setFlat((v) => !v),
     filterBar: () => setQuick((q) => (q == null ? "" : q)),
+    fullscreen: () => { void toggleFullscreen(); },
+    newWindow: () => { void api.newWindow().catch((e) => setError(String(e))); },
     nextTab: () => switchTab(1),
     prevTab: () => switchTab(-1),
   };
@@ -1884,6 +1904,7 @@ export default function App() {
     { id: "trash", label: "Open Trash", keywords: "bin deleted", run: () => trashPath && navigate(trashPath, false) },
     { id: "emptytrash", label: "Empty Trash…", keywords: "bin", run: emptyTrash },
     { id: "reopen", label: "Reopen closed tab", shortcut: keyLabel("reopenTab"), run: reopenClosedTab },
+    { id: "new-window", label: "New window", keywords: "window open another", run: () => { void api.newWindow(); } },
     { id: "options", label: "Options…", keywords: "settings preferences glass theme", run: () => setOptionsOpen(true) },
     { id: "updates", label: "Check for updates…", run: updater.checkNow },
     ...TAG_COLORS.map((t) => ({ id: "tag" + t.name, label: `Show items tagged ${t.name}`, keywords: "tag label colour", run: () => navigate(TAG_PREFIX + t.name, false) })),
@@ -1969,6 +1990,7 @@ export default function App() {
           onBigFiles={() => setScan({ mode: "biggest", root: path })}
           onCheckUpdates={updater.checkNow}
           onOptions={() => setOptionsOpen(true)}
+          onNewWindow={() => { void api.newWindow().catch((e) => setError(String(e))); }}
           terminal={settings.terminal}
           onToggleTerminal={() => setSettings({ terminal: !settings.terminal })}
           filters={filtersOpen || filtersActive(filters)}
@@ -2003,6 +2025,7 @@ export default function App() {
           current={path}
           onNavigate={(p) => navigate(p, !(p === trashPath || isVirtual(p)))}
           onOpenInNewTab={(p) => openTab(p)}
+          onOpenInNewWindow={(p) => { void api.newWindow(p).catch((e) => setError(String(e))); }}
           onAddFavorite={addFavorite}
           onRemoveFavorite={removeFavorite}
           onMoveFavorite={moveFavorite}
@@ -2024,6 +2047,7 @@ export default function App() {
             favorites={favorites}
             onOpen={(p) => navigate(p, false)}
             onOpenInNewTab={(p) => openTab(p)}
+          onOpenInNewWindow={(p) => { void api.newWindow(p).catch((e) => setError(String(e))); }}
             onEject={eject}
             onAddFavorite={addFavorite}
             onCleanDrive={cleanDrive}
@@ -2184,6 +2208,7 @@ export default function App() {
         onOpenWith={openWith}
         onChooseApp={chooseApp}
         onOpenInNewTab={() => selectedPaths[0] && openTab(selectedPaths[0])}
+        onOpenInNewWindow={() => selectedPaths[0] && void api.newWindow(selectedPaths[0]).catch((e) => setError(String(e)))}
         onQuickLook={() => { quickLookPaths(selectedPaths).catch((e) => setError(String(e))); }}
         onOpenLocationInNewTab={() => selectedPaths[0] && openLocationInNewTab(selectedPaths[0])}
         onToggleFavorite={() => selectedPaths[0] && toggleFavorite(selectedPaths[0])}

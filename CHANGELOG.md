@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- More than one window: right-click Pane in the Dock and choose New Window, press Ctrl/⌘+N, use ⋯ > New window, or right-click a folder and choose Open in new window. Each window has its own tabs, searches and copies
+- The full screen button now puts Pane in real macOS full screen, in its own Space (Ctrl+⌘+F or F11). Option-click it to just fill the screen
+- Zooming (double-click the tab bar) and going full screen now use the smooth macOS animations
+
 ## 1.1.0
 
 Search

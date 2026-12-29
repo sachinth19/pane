@@ -3,7 +3,7 @@ import { pointMenu, SUB_MENU } from "../menuPos";
 import { Menu, MenuTrigger, MenuPopover, MenuList, MenuItem, MenuDivider, Spinner } from "@fluentui/react-components";
 import type { PositioningVirtualElement } from "@fluentui/react-components";
 import {
-  Eye20Regular, Wrench20Regular, Flash20Regular, Edit20Regular, BranchCompare20Regular, ShieldCheckmark20Regular, SplitHorizontal20Regular, Merge20Regular, Open20Regular, Cut20Regular, Copy20Regular, ClipboardPaste20Regular, Rename20Regular,
+  Eye20Regular, Wrench20Regular, Flash20Regular, WindowNew20Regular, Edit20Regular, BranchCompare20Regular, ShieldCheckmark20Regular, SplitHorizontal20Regular, Merge20Regular, Open20Regular, Cut20Regular, Copy20Regular, ClipboardPaste20Regular, Rename20Regular,
   Delete20Regular, Info20Regular, FolderAdd20Regular, DocumentAdd20Regular, ArrowClockwise20Regular,
   DocumentCopy20Regular, AppsList20Regular, AppGeneric20Regular, TabAdd20Regular, StarAdd20Regular,
   StarDismiss20Regular, ArrowUndo20Regular, FolderOpen20Regular, WindowConsole20Regular, Code20Regular,
@@ -45,6 +45,7 @@ interface Props {
   onQuickLook: () => void;
   onChooseApp: () => void;
   onOpenInNewTab: () => void;
+  onOpenInNewWindow: () => void;
   onToggleFavorite: () => void;
   onToggleCurrentFavorite: () => void;
   onCut: () => void;
@@ -214,6 +215,7 @@ export function ContextMenu(p: Props) {
           <MenuList>
             <MenuItem icon={<Open20Regular />} secondaryContent={keyLabel("open")} onClick={p.onOpen}><b>Open</b></MenuItem>
             {p.singleFolder && <MenuItem icon={<TabAdd20Regular />} onClick={p.onOpenInNewTab}>Open in new tab</MenuItem>}
+            {p.singleFolder && <MenuItem icon={<WindowNew20Regular />} onClick={p.onOpenInNewWindow}>Open in new window</MenuItem>}
             {p.inSearch && p.single && <MenuItem icon={<FolderOpen20Regular />} onClick={p.onOpenLocation}>Open file location</MenuItem>}
             {p.inSearch && p.single && <MenuItem icon={<TabAdd20Regular />} onClick={p.onOpenLocationInNewTab}>Open file location in new tab</MenuItem>}
             {openWith}

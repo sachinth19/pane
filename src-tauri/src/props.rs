@@ -7,7 +7,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 use super::err;
 use crate::tags::{read_tags, Tag};
@@ -192,7 +192,8 @@ pub async fn item_info(path: String) -> Result<ItemInfo, String> {
 
 // ---------- size, in the background ----------
 
-static SIZE_JOB: AtomicU64 = AtomicU64::new(0);
+/// The newest size job of each window.
+static SIZE_JOB: std::sync::LazyLock<crate::windows::PerWindow<AtomicU64>> = std::sync::LazyLock::new(Default::default);
 
 #[derive(Serialize, Clone, Default, Debug, PartialEq)]
 pub struct SizeProgress {
@@ -255,15 +256,17 @@ pub(crate) fn measure(paths: &[String], go: &dyn Fn() -> bool, tick: &mut dyn Fn
 /// Works out the total size of `paths`, sending "props-size" events as it goes.
 /// A newer call, or `props_cancel`, stops it.
 #[tauri::command]
-pub async fn props_size(app: AppHandle, paths: Vec<String>, id: u64) -> Result<(), String> {
-    SIZE_JOB.store(id, Ordering::Relaxed);
+pub async fn props_size(app: AppHandle, window: tauri::WebviewWindow, paths: Vec<String>, id: u64) -> Result<(), String> {
+    let label = window.label().to_owned();
+    let job = SIZE_JOB.get(&label);
+    job.store(id, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
-        let go = || SIZE_JOB.load(Ordering::Relaxed) == id;
+        let go = || job.load(Ordering::Relaxed) == id;
         let mut tick = |t: &SizeProgress| {
-            let _ = app.emit("props-size", SizeProgress { id, ..t.clone() });
+            crate::windows::send(&app, Some(&label), "props-size", SizeProgress { id, ..t.clone() });
         };
         if let Some(t) = measure(&paths, &go, &mut tick) {
-            let _ = app.emit("props-size", SizeProgress { id, ..t });
+            crate::windows::send(&app, Some(&label), "props-size", SizeProgress { id, ..t });
         }
     })
     .await
@@ -271,8 +274,8 @@ pub async fn props_size(app: AppHandle, paths: Vec<String>, id: u64) -> Result<(
 }
 
 #[tauri::command]
-pub fn props_cancel() {
-    SIZE_JOB.store(0, Ordering::Relaxed);
+pub fn props_cancel(window: tauri::WebviewWindow) {
+    SIZE_JOB.get(window.label()).store(0, Ordering::Relaxed);
 }
 
 // ---------- attributes ----------

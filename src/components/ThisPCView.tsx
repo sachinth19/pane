@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Menu, MenuPopover, MenuList, MenuItem, MenuDivider } from "@fluentui/react-components";
 import type { PositioningVirtualElement } from "@fluentui/react-components";
 import {
-  ChevronDown12Regular, ChevronRight12Regular, Open20Regular, TabAdd20Regular, ArrowEject20Regular,
+  ChevronDown12Regular, ChevronRight12Regular, Open20Regular, TabAdd20Regular, WindowNew20Regular, ArrowEject20Regular,
   StarAdd20Regular, Broom20Regular,
 } from "@fluentui/react-icons";
 import type { Location, Volume } from "../api";
@@ -17,6 +17,7 @@ interface Props {
   favorites: string[];
   onOpen: (path: string) => void;
   onOpenInNewTab: (path: string) => void;
+  onOpenInNewWindow: (path: string) => void;
   onEject: (v: Volume) => void;
   onAddFavorite: (path: string) => void;
   onCleanDrive: (v: Volume) => void;
@@ -127,6 +128,7 @@ export function ThisPCView(p: Props) {
             <MenuList>
               <MenuItem icon={<Open20Regular />} onClick={() => p.onOpen(ctx.path)}><b>Open</b></MenuItem>
               <MenuItem icon={<TabAdd20Regular />} onClick={() => p.onOpenInNewTab(ctx.path)}>Open in new tab</MenuItem>
+              <MenuItem icon={<WindowNew20Regular />} onClick={() => p.onOpenInNewWindow(ctx.path)}>Open in new window</MenuItem>
               {!ctx.volume && !p.favorites.includes(ctx.path) && (
                 <MenuItem icon={<StarAdd20Regular />} onClick={() => p.onAddFavorite(ctx.path)}>Add to Favourites</MenuItem>
               )}

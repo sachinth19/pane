@@ -1,8 +1,15 @@
-import { Add20Regular, Dismiss16Regular, Subtract16Regular, Maximize16Regular, SquareMultiple16Regular } from "@fluentui/react-icons";
+import { Add20Regular, Dismiss16Regular, Subtract16Regular, FullScreenMaximize16Regular, FullScreenMinimize16Regular } from "@fluentui/react-icons";
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { inTauri } from "../api";
 import { FileIcon, ThisPCIcon } from "../fileIcons";
+
+/** Real macOS full screen (its own Space, menu bar and Dock hidden), like the green button. */
+export async function toggleFullscreen() {
+  if (!inTauri) return;
+  const w = getCurrentWindow();
+  await w.setFullscreen(!(await w.isFullscreen()));
+}
 
 export interface TabInfo { id: number; title: string }
 
@@ -16,7 +23,7 @@ interface Props {
 
 /** Windows 11 style title bar: tabs on the left, min / max / close on the right. */
 export function TitleBar({ tabs, active, onSelect, onClose, onNew }: Props) {
-  const [maximized, setMaximized] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const tabsRef = useRef<HTMLDivElement>(null);
   // With more tabs than fit, keep the one you're on in view.
   useEffect(() => {
@@ -38,10 +45,29 @@ export function TitleBar({ tabs, active, onSelect, onClose, onNew }: Props) {
 
   useEffect(() => {
     if (!win) return;
-    const check = () => win.isMaximized().then(setMaximized);
+    const check = () => win.isFullscreen().then(setFullscreen);
     check();
     const un = win.onResized(check);
     return () => { un.then((f) => f()); };
+  }, []);
+
+  // Square corners in full screen.
+  useEffect(() => {
+    if (fullscreen) document.documentElement.dataset.fullscreen = "";
+    else delete document.documentElement.dataset.fullscreen;
+  }, [fullscreen]);
+
+  // While the window is zooming or going full screen, skip the little hover and fade
+  // transitions so the page keeps up with the window's animation.
+  useEffect(() => {
+    let t = 0;
+    const on = () => {
+      document.documentElement.dataset.resizing = "";
+      window.clearTimeout(t);
+      t = window.setTimeout(() => { delete document.documentElement.dataset.resizing; }, 180);
+    };
+    window.addEventListener("resize", on);
+    return () => { window.removeEventListener("resize", on); window.clearTimeout(t); };
   }, []);
 
   return (
@@ -72,9 +98,13 @@ export function TitleBar({ tabs, active, onSelect, onClose, onNew }: Props) {
         </button>
       </div>
       <div className="window-controls">
-        <button aria-label="Minimize" onClick={() => win?.minimize()}><Subtract16Regular /></button>
-        <button aria-label={maximized ? "Restore" : "Maximize"} onClick={() => win?.toggleMaximize()}>
-          {maximized ? <SquareMultiple16Regular /> : <Maximize16Regular />}
+        {!fullscreen && <button aria-label="Minimize" onClick={() => win?.minimize()}><Subtract16Regular /></button>}
+        <button
+          aria-label={fullscreen ? "Exit full screen" : "Enter full screen"}
+          title={fullscreen ? "Exit full screen (Ctrl+⌘+F)" : "Full screen (Ctrl+⌘+F). Option-click to fill the screen without it."}
+          onClick={(e) => { if (e.altKey && !fullscreen) void win?.toggleMaximize(); else void toggleFullscreen(); }}
+        >
+          {fullscreen ? <FullScreenMinimize16Regular /> : <FullScreenMaximize16Regular />}
         </button>
         <button className="close" aria-label="Close" onClick={() => win?.close()}><Dismiss16Regular /></button>
       </div>

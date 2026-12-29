@@ -5,7 +5,7 @@ export type ActionId =
   | "palette" | "connect" | "terminal" | "quicklook" | "newFolder" | "copyPath" | "selectAll" | "undo"
   | "copy" | "cut" | "paste" | "reopenTab" | "newTab" | "split" | "closeTab" | "editAddress" | "search"
   | "refresh" | "delete" | "properties" | "detailsPane" | "back" | "forward" | "up" | "open" | "rename"
-  | "activityLog" | "copyToOther" | "moveToOther" | "view" | "edit" | "flatView" | "nextTab" | "prevTab" | "filterBar";
+  | "activityLog" | "copyToOther" | "moveToOther" | "view" | "edit" | "flatView" | "nextTab" | "prevTab" | "filterBar" | "fullscreen" | "newWindow";
 
 export const ACTIONS: { id: ActionId; label: string; keys: string[] }[] = [
   { id: "open", label: "Open", keys: ["Enter"] },
@@ -31,6 +31,8 @@ export const ACTIONS: { id: ActionId; label: string; keys: string[] }[] = [
   { id: "editAddress", label: "Edit the address", keys: ["Mod+L", "Alt+D"] },
   { id: "search", label: "Search", keys: ["Mod+F", "Mod+E"] },
   { id: "filterBar", label: "Filter this folder by name", keys: ["Mod+I"] },
+  { id: "fullscreen", label: "Full screen", keys: ["Ctrl+Cmd+F", "F11"] },
+  { id: "newWindow", label: "New window", keys: ["Mod+N"] },
   { id: "palette", label: "Go to anything", keys: ["Mod+K"] },
   { id: "connect", label: "Connect to server", keys: ["Mod+Shift+K"] },
   { id: "newTab", label: "New tab", keys: ["Mod+T"] },

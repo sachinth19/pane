@@ -16,7 +16,7 @@ import {
 import { NewItems } from "./ContextMenu";
 import {
   WindowConsole20Regular, Filter20Regular, LayerDiagonal20Regular, Broom20Regular, Globe20Regular, Search20Regular,
-  ColumnTriple20Regular, Image20Regular,
+  ColumnTriple20Regular, Image20Regular, WindowNew20Regular,
 } from "@fluentui/react-icons";
 import type { ExtraColumn } from "../settings";
 import type { NewFileKind } from "../api";
@@ -68,6 +68,7 @@ interface Props {
   onBigFiles: () => void;
   onCheckUpdates: () => void;
   onOptions: () => void;
+  onNewWindow: () => void;
   terminal: boolean;
   onToggleTerminal: () => void;
   filters: boolean;
@@ -187,6 +188,8 @@ export function CommandBar(p: Props) {
         </MenuTrigger>
         <MenuPopover>
           <MenuList>
+            <MenuItem icon={<WindowNew20Regular />} secondaryContent="Ctrl+N" onClick={p.onNewWindow}>New window</MenuItem>
+            <MenuDivider />
             <MenuItem icon={<ArrowUndo20Regular />} secondaryContent="Ctrl+Z" disabled={!p.canUndo} onClick={p.onUndo}>Undo</MenuItem>
             <MenuItem secondaryContent="Ctrl+A" onClick={p.onSelectAll}>Select all</MenuItem>
             <MenuItem icon={<TabArrowLeft20Regular />} secondaryContent="Ctrl+Shift+T" disabled={!p.canReopenTab} onClick={p.onReopenTab}>Reopen closed tab</MenuItem>
